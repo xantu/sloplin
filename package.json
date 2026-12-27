@@ -1,0 +1,29 @@
+{
+  "name": "sloplin",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "test": "node --experimental-strip-types --test test/*.test.mjs",
+    "test:e2e": "playwright test",
+    "dev": "vite --host 0.0.0.0",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host 0.0.0.0"
+  },
+  "dependencies": {
+    "@milkdown/core": "7.25.0",
+    "@milkdown/plugin-history": "7.25.0",
+    "@milkdown/plugin-listener": "7.25.0",
+    "@milkdown/preset-commonmark": "7.25.0",
+    "@milkdown/preset-gfm": "7.25.0",
+    "@milkdown/prose": "7.25.0",
+    "@milkdown/utils": "7.25.0",
+    "diff-match-patch": "1.0.5"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.56.1",
+    "@types/diff-match-patch": "1.0.36",
+    "typescript": "5.8.3",
+    "vite": "6.4.6"
+  }
+}

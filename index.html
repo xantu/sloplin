@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#f5f4f0" />
+    <title>Sloplin</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="topbar">
+        <span class="brand">Sloplin</span>
+        <div class="topbar-right">
+          <span id="connection-state" class="connection-state">Not connected</span>
+          <button id="settings-button" class="button button-quiet" type="button" hidden>Settings</button>
+          <button id="disconnect-button" class="button button-quiet" type="button" hidden>Disconnect</button>
+        </div>
+      </header>
+
+      <main>
+        <section id="connect-panel" class="connect-panel">
+          <form id="connect-form" class="connect-card">
+            <h2>Connect to Joplin Server</h2>
+            <label>
+              Server URL
+              <input
+                id="server-url"
+                name="server-url"
+                type="url"
+                placeholder="https://joplin.example.com"
+                autocomplete="url"
+                required
+              />
+            </label>
+            <label>
+              Email
+              <input id="email" name="email" type="email" autocomplete="username" required />
+            </label>
+            <label>
+              Password
+              <input id="password" name="password" type="password" autocomplete="current-password" required />
+            </label>
+            <button id="connect-button" class="button button-primary button-wide" type="submit">
+              Connect
+            </button>
+            <p class="prototype-warning">Beta: back up important notes. Encrypted sync targets are read-only; decryption is not implemented.</p>
+            <p class="form-footnote">Credentials and the session token stay in memory and are cleared on disconnect.</p>
+          </form>
+        </section>
+
+        <section id="workspace" class="workspace" data-pane="notes" hidden>
+          <nav class="mobile-navigation" aria-label="Workspace">
+            <button type="button" data-mobile-pane="notebooks" aria-pressed="false">Notebooks</button>
+            <button type="button" data-mobile-pane="notes" aria-pressed="true">Notes</button>
+            <button type="button" data-mobile-pane="editor" aria-pressed="false">Editor</button>
+          </nav>
+          <aside class="notebooks-panel">
+            <section class="notebooks-section" aria-label="Notebooks">
+              <div class="panel-heading"><h2>Notebooks</h2><button id="new-notebook-button" type="button">New</button></div>
+              <div class="panel-actions">
+                <button id="edit-notebook-button" type="button" disabled>Edit</button>
+                <button id="delete-notebook-button" type="button" disabled>Delete</button>
+              </div>
+              <button id="all-notes-button" class="notebook-row is-active" type="button" aria-pressed="true">
+                <span class="notebook-icon" aria-hidden="true"></span>
+                <span>All notes</span>
+              </button>
+              <div id="notebooks-list" class="notebooks-list" role="tree" aria-label="Notebook list"></div>
+              <button id="trash-button" class="notebook-row" type="button" aria-pressed="false">Trash</button>
+              <label class="sidebar-filter">Tag<select id="tag-filter" aria-label="Filter by tag"><option value="">All tags</option></select></label>
+              <button id="manage-tags-button" type="button">Manage tags</button>
+              <label class="sidebar-filter">Note type<select id="todo-filter" aria-label="Filter by note type">
+                <option value="">All notes</option><option value="notes">Notes only</option>
+                <option value="open">Open to-dos</option><option value="done">Completed to-dos</option>
+              </select></label>
+            </section>
+          </aside>
+          <aside class="notes-panel">
+            <div class="notes-heading">
+              <div>
+                <h2><span id="notes-heading">All notes</span> <span id="notes-count" class="count"></span></h2>
+              </div>
+              <button id="new-note-button" class="button button-icon" type="button" aria-label="Create note" title="Create note">+</button>
+              <button id="new-todo-button" type="button">New to-do</button>
+            </div>
+            <div class="note-filters">
+              <input id="note-search" type="search" aria-label="Search notes" aria-describedby="search-hint" placeholder="Search title and text" />
+              <small id="search-hint">Use title:, body:, notebook:, tag:, is:, created:, updated:, quotes, and - to exclude.</small>
+              <label class="include-subnotebooks"><input id="include-subnotebooks" type="checkbox" /> Include sub-notebooks</label>
+              <select id="note-sort" aria-label="Sort notes">
+                <option value="updated">Last updated</option>
+                <option value="title">Title A–Z</option>
+                <option value="created">Newest created</option>
+              </select>
+              <button id="refresh-button" type="button">Refresh</button>
+            </div>
+            <div class="note-navigation" role="group" aria-label="Note navigation">
+              <button id="previous-note-button" type="button" disabled>Previous note</button>
+              <button id="next-note-button" type="button" disabled>Next note</button>
+            </div>
+            <div id="notes-list" class="notes-list" aria-label="Notes"></div>
+          </aside>
+
+          <section class="editor-panel" aria-label="Note editor">
+            <div id="editor-empty" class="editor-empty">
+              <h2>Select a note</h2>
+              <p>Choose a note from the list, or create a new one.</p>
+            </div>
+            <form id="note-form" class="note-editor" hidden>
+              <div class="editor-toolbar">
+                <div class="editor-toolbar-actions">
+                  <div class="editor-mode-toggle" role="group" aria-label="Editor mode">
+                    <button id="markdown-mode-button" class="editor-mode-button is-active" type="button" aria-pressed="true">Markdown</button>
+                    <button id="wysiwyg-mode-button" class="editor-mode-button" type="button" aria-pressed="false">WYSIWYG</button>
+                  </div>
+                  <button id="save-button" class="button button-primary" type="submit">Save note</button>
+                  <button id="restore-note-button" type="button" hidden>Restore</button>
+                  <details id="editor-actions" class="action-menu">
+                    <summary>More</summary>
+                    <div class="action-menu-items">
+                      <button id="move-note-button" type="button">Move</button>
+                      <button id="delete-note-button" type="button">Trash</button>
+                      <button id="permanent-delete-note-button" type="button" hidden>Delete permanently</button>
+                      <button id="tags-button" type="button">Tags</button>
+                      <button id="attach-button" type="button">Attach</button>
+                      <button id="history-button" type="button">Note history</button>
+                      <button id="export-button" type="button">Export</button>
+                    </div>
+                  </details>
+                </div>
+                <span id="editor-status" class="editor-status" role="status">Saved on Joplin Server</span>
+              </div>
+              <label class="sr-only" for="note-title">Note title</label>
+              <input id="note-title" class="note-title" type="text" placeholder="Untitled note" required />
+              <div class="note-properties">
+                <label><input id="note-is-todo" type="checkbox" /> To-do</label>
+                <label id="todo-completed-label" hidden><input id="note-todo-completed" type="checkbox" /> Completed</label>
+                <label id="todo-due-label" hidden>Due <input id="note-todo-due" type="datetime-local" /></label>
+                <span id="note-tags" class="note-tags"></span>
+              </div>
+              <input id="attachment-input" type="file" hidden />
+              <div id="note-attachments" class="note-attachments" aria-label="Attachments" hidden></div>
+              <label class="sr-only" for="note-body">Note body</label>
+              <textarea id="note-body" class="note-body" placeholder="Start writing…" spellcheck="true"></textarea>
+              <div id="wysiwyg-toolbar" class="wysiwyg-toolbar" role="toolbar" aria-label="Text formatting" hidden>
+                <div class="wysiwyg-toolbar-group">
+                  <button type="button" data-editor-command="paragraph" data-format="paragraph" aria-label="Normal text" aria-pressed="false" title="Normal text">Text</button>
+                  <button type="button" data-editor-command="bold" data-format="bold" aria-label="Bold" aria-pressed="false" title="Bold"><strong>B</strong></button>
+                  <button type="button" data-editor-command="italic" data-format="italic" aria-label="Italic" aria-pressed="false" title="Italic"><em>I</em></button>
+                  <button type="button" data-editor-command="strikethrough" data-format="strikethrough" aria-label="Strikethrough" aria-pressed="false" title="Strikethrough"><s>S</s></button>
+                  <button type="button" data-editor-command="inline-code" data-format="inline-code" aria-label="Inline code" aria-pressed="false" title="Inline code">&lt;/&gt;</button>
+                  <button type="button" data-editor-command="link" data-format="link" aria-label="Insert or edit link" aria-pressed="false" title="Insert or edit link">↗</button>
+                </div>
+                <span class="wysiwyg-toolbar-separator" aria-hidden="true"></span>
+                <div class="wysiwyg-toolbar-group">
+                  <button type="button" data-editor-command="bullet-list" data-format="bullet-list" aria-label="Bulleted list" aria-pressed="false" title="Bulleted list">•</button>
+                  <button type="button" data-editor-command="ordered-list" data-format="ordered-list" aria-label="Numbered list" aria-pressed="false" title="Numbered list">1.</button>
+                  <button type="button" data-editor-command="task-list" data-format="task-list" aria-label="Task list" aria-pressed="false" title="Task list">☑</button>
+                </div>
+                <span class="wysiwyg-toolbar-separator" aria-hidden="true"></span>
+                <div class="wysiwyg-toolbar-group">
+                  <button type="button" data-editor-command="heading-1" data-format="heading-1" aria-label="Heading 1" aria-pressed="false" title="Heading 1">H1</button>
+                  <button type="button" data-editor-command="heading-2" data-format="heading-2" aria-label="Heading 2" aria-pressed="false" title="Heading 2">H2</button>
+                  <button type="button" data-editor-command="heading-3" data-format="heading-3" aria-label="Heading 3" aria-pressed="false" title="Heading 3">H3</button>
+                  <button type="button" data-editor-command="blockquote" data-format="blockquote" aria-label="Blockquote" aria-pressed="false" title="Blockquote">❞</button>
+                  <button type="button" data-editor-command="horizontal-rule" data-format="horizontal-rule" aria-label="Horizontal rule" aria-pressed="false" title="Horizontal rule">―</button>
+                  <button type="button" data-editor-command="table" data-format="table" aria-label="Insert table" aria-pressed="false" title="Insert table">▦</button>
+                </div>
+                <span class="wysiwyg-toolbar-separator" aria-hidden="true"></span>
+                <div class="wysiwyg-toolbar-group">
+                  <button id="delete-table-button" type="button" data-editor-command="delete-table" aria-label="Delete current table" title="Delete current table" hidden>× Table</button>
+                  <button id="delete-divider-button" type="button" data-editor-command="delete-divider" aria-label="Delete selected divider" title="Delete selected divider" hidden>× Divider</button>
+                </div>
+              </div>
+              <div id="wysiwyg-editor" class="wysiwyg-editor" hidden></div>
+              <p id="editor-mode-warning" class="editor-mode-warning" hidden>Unsupported Markdown may be reformatted by rich-text edits.</p>
+              <p id="encryption-warning" class="encryption-warning" hidden>
+                This note is encrypted or locked. Opening and editing it are not supported.
+              </p>
+            </form>
+          </section>
+        </section>
+
+        <div id="read-only-warning" class="read-only-warning" role="status" hidden>Read-only: this sync configuration is not supported for writing.</div>
+        <div id="status-message" class="status-message" role="status" aria-live="polite" hidden></div>
+        <dialog id="item-dialog">
+          <form id="item-dialog-form">
+            <h2 id="item-dialog-title">Notebook</h2>
+            <label id="item-name-label">Name<input id="item-name" type="text" required /></label>
+            <label>Notebook<select id="item-parent"></select></label>
+            <div class="panel-actions"><button id="item-dialog-cancel" type="button">Cancel</button><button type="submit">Save</button></div>
+          </form>
+        </dialog>
+        <dialog id="tags-dialog">
+          <form id="tags-form">
+            <h2>Note tags</h2>
+            <div id="tag-options"></div>
+            <label>New tag<input id="new-tag-name" type="text" placeholder="Optional" /></label>
+            <div class="panel-actions"><button id="tags-cancel" type="button">Cancel</button><button type="submit">Apply</button></div>
+          </form>
+        </dialog>
+        <dialog id="manage-tags-dialog" aria-labelledby="manage-tags-title">
+          <form id="manage-tags-form">
+            <h2 id="manage-tags-title">Manage tags</h2>
+            <label>Tag<select id="manage-tag-select" aria-label="Tag to manage"></select></label>
+            <label>Name<input id="manage-tag-name" type="text" required /></label>
+            <div class="panel-actions">
+              <button id="manage-tags-close" type="button">Close</button>
+              <button id="manage-tag-create" type="button">Create</button>
+              <button id="manage-tag-delete" type="button">Delete unused</button>
+              <button id="manage-tag-rename" type="submit">Rename</button>
+            </div>
+          </form>
+        </dialog>
+        <dialog id="history-dialog" aria-labelledby="history-title">
+          <div class="history-content">
+            <h2 id="history-title">Note history</h2>
+            <p>Restore copies the title and text into the editor as an unsaved draft.</p>
+            <label>Version<select id="history-versions"></select></label>
+            <p id="history-message" role="status"></p>
+            <label>Preview<textarea id="history-preview" readonly></textarea></label>
+            <div class="panel-actions">
+              <button id="history-close" type="button">Close</button>
+              <button id="history-restore" type="button">Restore to editor</button>
+            </div>
+          </div>
+        </dialog>
+        <dialog id="conflict-dialog" aria-labelledby="conflict-title">
+          <div class="conflict-content">
+            <h2 id="conflict-title">Note changed on the server</h2>
+            <p>Your draft has not been saved. Compare it with the server version. Using the server as the base keeps your draft but will replace the server's title and text when you explicitly save.</p>
+            <label>Your draft<textarea id="conflict-draft" readonly></textarea></label>
+            <label>Server version<textarea id="conflict-server" readonly></textarea></label>
+            <div class="panel-actions">
+              <button id="conflict-close" type="button">Keep draft</button>
+              <button id="conflict-rebase" type="button">Use server as base</button>
+            </div>
+          </div>
+        </dialog>
+        <dialog id="settings-dialog" aria-labelledby="settings-title">
+          <form id="settings-form" class="settings-content">
+            <h2 id="settings-title">Settings</h2>
+            <label>Keep note history for (days; 0 disables cleanup)
+              <input id="history-retention" type="number" min="0" max="36500" step="1" required />
+            </label>
+            <p>Cleanup runs while this app is open. It changes history on the server and cannot be undone. Close other Joplin clients during cleanup.</p>
+            <div class="panel-actions">
+              <button id="settings-close" type="button">Close</button>
+              <button id="attachments-review" type="button">Review unused attachments</button>
+              <button id="history-cleanup" type="button">Clean history now</button>
+              <button type="submit">Save settings</button>
+            </div>
+          </form>
+        </dialog>
+        <dialog id="attachments-dialog" aria-labelledby="attachments-title">
+          <div class="settings-content">
+            <h2 id="attachments-title">Unused attachments</h2>
+            <p>Only unshared attachments at least seven days old with no references found in notes or history are listed. Close other Joplin clients before deleting.</p>
+            <div id="unused-attachments"></div>
+            <div class="panel-actions">
+              <button id="attachments-close" type="button">Close</button>
+              <button id="attachments-delete" type="button">Delete selected</button>
+            </div>
+          </div>
+        </dialog>
+      </main>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
