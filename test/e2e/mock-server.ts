@@ -31,6 +31,8 @@ export class MockJoplinServer {
   failNextNoteWrite = false;
   forbidNextNoteWrite = false;
   repeatCursor = false;
+  loginCount = 0;
+  failSync = false;
   url = '';
   private writeGate: Promise<void> | null = null;
   private releaseWrite: (() => void) | null = null;
@@ -55,7 +57,10 @@ export class MockJoplinServer {
 
   async close(): Promise<void> {
     this.releaseWrite?.();
-    await new Promise<void>((resolve, reject) => this.server.close(error => error ? reject(error) : resolve()));
+    await new Promise<void>((resolve, reject) => {
+      this.server.close(error => error ? reject(error) : resolve());
+      this.server.closeAllConnections();
+    });
   }
 
   private async handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
@@ -68,8 +73,14 @@ export class MockJoplinServer {
       response.end(body);
     };
     if (request.method === 'OPTIONS') return respond(204, '');
-    if (url.pathname === '/api/sessions') return respond(200, JSON.stringify({ id: 'test-session', user_id: 'test-user' }));
-    if (url.pathname === '/api/items/root:/info.json:/content') return respond(200, JSON.stringify(this.syncInfo));
+    if (url.pathname === '/api/sessions') {
+      this.loginCount++;
+      return respond(200, JSON.stringify({ id: 'test-session', user_id: 'test-user' }));
+    }
+    if (url.pathname === '/api/items/root:/info.json:/content') {
+      if (this.failSync) return respond(503, '{"error":"Server unavailable"}');
+      return respond(200, JSON.stringify(this.syncInfo));
+    }
     if (url.pathname === '/api/items/root:/:/children') {
       const entries = [...this.items.keys()].sort();
       const offset = Number(url.searchParams.get('cursor') ?? 0);

@@ -86,11 +86,9 @@ const apiMinVersion = '2.6.0';
 const rootNotebookId = '000000000000000000000000000000F1';
 
 class JoplinApi {
-  private session: Session | null = null;
+  public constructor(private readonly baseUrl: string, private session: Session | null = null) {}
 
-  public constructor(private readonly baseUrl: string) {}
-
-  public async login(email: string, password: string): Promise<void> {
+  public async login(email: string, password: string): Promise<Session> {
     let response: Response;
     try {
       response = await fetch(this.url('api/sessions'), {
@@ -110,7 +108,13 @@ class JoplinApi {
       );
     }
 
-    this.session = await this.readJson<Session>(response);
+    const session = await this.readJson<Session>(response);
+    if (!session || typeof session.id !== 'string' || !session.id ||
+        typeof session.user_id !== 'string' || !session.user_id) {
+      throw new Error('Joplin Server returned an invalid session.');
+    }
+    this.session = session;
+    return session;
   }
 
   public clearSession(): void {
@@ -374,6 +378,7 @@ const byId = <T extends HTMLElement>(id: string): T => {
 };
 
 const connectPanel = byId<HTMLElement>('connect-panel');
+const connectionLoading = byId<HTMLElement>('connection-loading');
 const connectForm = byId<HTMLFormElement>('connect-form');
 const connectButton = byId<HTMLButtonElement>('connect-button');
 const serverUrlLabel = byId<HTMLLabelElement>('server-url-label');
@@ -384,6 +389,8 @@ const disconnectButton = byId<HTMLButtonElement>('disconnect-button');
 const settingsButton = byId<HTMLButtonElement>('settings-button');
 const settingsDialog = byId<HTMLDialogElement>('settings-dialog');
 const settingsForm = byId<HTMLFormElement>('settings-form');
+const themePreferenceInput = byId<HTMLSelectElement>('theme-preference');
+const wysiwygWarningSetting = byId<HTMLInputElement>('wysiwyg-warning-setting');
 const historyRetention = byId<HTMLInputElement>('history-retention');
 const historyCleanup = byId<HTMLButtonElement>('history-cleanup');
 const attachmentsReview = byId<HTMLButtonElement>('attachments-review');
@@ -504,6 +511,12 @@ let autosaveSuppressed = false;
 let historyRetentionDays = 0;
 let historyCleanupTimer = 0;
 const lastSnapshotAt = new Map<string, number>();
+const sessionStorageKey = 'sloplin:session';
+const themeStorageKey = 'sloplin:theme';
+const wysiwygWarningStorageKey = 'sloplin:wysiwyg-warning';
+type ThemePreference = 'auto' | 'light' | 'dark';
+let themePreference: ThemePreference = 'auto';
+let showWysiwygWarning = true;
 
 function scheduleAutosave(): void {
   window.clearTimeout(autosaveTimer);
@@ -555,6 +568,36 @@ function showStatus(message: string, isError = false): void {
   statusTimer = window.setTimeout(() => {
     statusMessage.hidden = true;
   }, 6500);
+}
+
+function applyTheme(): void {
+  const dark = themePreference === 'dark' ||
+    (themePreference === 'auto' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+}
+
+try {
+  const storedTheme = localStorage.getItem(themeStorageKey);
+  if (storedTheme !== null) {
+    if (storedTheme !== 'auto' && storedTheme !== 'light' && storedTheme !== 'dark') {
+      throw new Error('Invalid saved appearance.');
+    }
+    themePreference = storedTheme;
+  }
+} catch (error) {
+  showStatus(`Could not load appearance setting: ${error instanceof Error ? error.message : String(error)}`, true);
+}
+applyTheme();
+window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
+
+try {
+  const storedWarning = localStorage.getItem(wysiwygWarningStorageKey);
+  if (storedWarning !== null) {
+    if (storedWarning !== 'true' && storedWarning !== 'false') throw new Error('Invalid saved warning setting.');
+    showWysiwygWarning = storedWarning === 'true';
+  }
+} catch (error) {
+  showStatus(`Could not load rich-text warning setting: ${error instanceof Error ? error.message : String(error)}`, true);
 }
 
 function setBusy(value: boolean): void {
@@ -949,7 +992,7 @@ async function switchEditorMode(mode: 'markdown' | 'wysiwyg'): Promise<void> {
         onError: error => showStatus(error.message, true),
       });
       wysiwygInitialMarkdown = editor.getMarkdown();
-      if (richTextMayChangeMarkdown(wysiwygSourceMarkdown, wysiwygInitialMarkdown) &&
+      if (showWysiwygWarning && richTextMayChangeMarkdown(wysiwygSourceMarkdown, wysiwygInitialMarkdown) &&
           !window.confirm('WYSIWYG may change Markdown formatting or unsupported content when edited. Continue? Cancel keeps the original Markdown.')) {
         await switchEditorMode('markdown');
         setBusy(busy);
@@ -1101,6 +1144,54 @@ function parseServerUrl(rawUrl: string): URL {
   return parsedUrl;
 }
 
+async function finishConnection(): Promise<void> {
+  if (!api) throw new Error('Not connected to Joplin Server.');
+  const sync = await api.getSyncConfig();
+  writesAllowed = syncConfigSupportsWrites(sync);
+  revisionServiceEnabled = sync.revisionServiceEnabled;
+  await refreshItems();
+}
+
+function showConnected(): void {
+  setConnected(true);
+  showStatus(writesAllowed
+    ? `Connected. Found ${notes.length} note${notes.length === 1 ? '' : 's'}.`
+    : 'Read-only: encryption is enabled or this sync configuration requires an unsupported client version.', !writesAllowed);
+  loadHistoryRetention();
+  scheduleHistoryCleanup(30000);
+}
+
+async function restoreSession(): Promise<void> {
+  try {
+    const stored = localStorage.getItem(sessionStorageKey);
+    if (!stored) return;
+    const saved: unknown = JSON.parse(stored);
+    if (!saved || typeof saved !== 'object' || !('url' in saved) || typeof saved.url !== 'string' ||
+        !('session' in saved) || !saved.session || typeof saved.session !== 'object' ||
+        !('id' in saved.session) || typeof saved.session.id !== 'string' || !saved.session.id ||
+        !('user_id' in saved.session) || typeof saved.session.user_id !== 'string' || !saved.session.user_id) {
+      throw new Error('Invalid saved session.');
+    }
+    const url = parseServerUrl(saved.url).toString().replace(/\/+$/, '');
+    if (lockedServerUrl && url !== parseServerUrl(lockedServerUrl).toString().replace(/\/+$/, '')) {
+      throw new Error('The saved session belongs to a different server than the configured locked URL.');
+    }
+    if (!lockedServerUrl) serverUrlInput.value = url;
+    setBusy(true);
+    api = new JoplinApi(url, { id: saved.session.id, user_id: saved.session.user_id });
+    await finishConnection();
+    showConnected();
+  } catch (error) {
+    api?.clearSession();
+    api = null;
+    writesAllowed = false;
+    showStatus(`Could not restore the saved session. Sign in again or reload to retry. ${error instanceof Error ? error.message : String(error)}`, true);
+    window.clearTimeout(statusTimer);
+  } finally {
+    setBusy(false);
+  }
+}
+
 async function loadServerConfiguration(): Promise<void> {
   try {
     const response = await fetch('/sloplin-config.txt', { cache: 'no-store' });
@@ -1119,9 +1210,13 @@ async function loadServerConfiguration(): Promise<void> {
     lockedServerUrl = locked ? serverUrl : null;
     serverUrlInput.disabled = false;
     connectButton.disabled = false;
+    await restoreSession();
   } catch (error) {
     showStatus(`Could not load Sloplin configuration: ${error instanceof Error ? error.message : String(error)}`, true);
     window.clearTimeout(statusTimer);
+  } finally {
+    connectionLoading.hidden = true;
+    if (workspace.hidden) setConnected(false);
   }
 }
 
@@ -1139,19 +1234,17 @@ connectForm.addEventListener('submit', async event => {
     const parsedUrl = parseServerUrl(rawUrl);
 
     setBusy(true);
-    api = new JoplinApi(parsedUrl.toString().replace(/\/+$/, ''));
-    await api.login(emailInput.value.trim(), passwordInput.value);
+    const url = parsedUrl.toString().replace(/\/+$/, '');
+    api = new JoplinApi(url);
+    const session = await api.login(emailInput.value.trim(), passwordInput.value);
     passwordInput.value = '';
-    const sync = await api.getSyncConfig();
-    writesAllowed = syncConfigSupportsWrites(sync);
-    revisionServiceEnabled = sync.revisionServiceEnabled;
-    await refreshItems();
-    setConnected(true);
-    showStatus(writesAllowed
-      ? `Connected. Found ${notes.length} note${notes.length === 1 ? '' : 's'}.`
-      : 'Read-only: encryption is enabled or this sync configuration requires an unsupported client version.', !writesAllowed);
-    loadHistoryRetention();
-    scheduleHistoryCleanup(30000);
+    await finishConnection();
+    try {
+      localStorage.setItem(sessionStorageKey, JSON.stringify({ url, session }));
+    } catch (error) {
+      throw new Error(`Could not save the session in this browser: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    showConnected();
   } catch (error) {
     api?.clearSession();
     api = null;
@@ -1310,6 +1403,12 @@ noteBody.addEventListener('input', () => { updateEditorStatus(); renderAttachmen
 
 disconnectButton.addEventListener('click', async () => {
   if (busy || !confirmDiscard()) return;
+  try {
+    localStorage.removeItem(sessionStorageKey);
+  } catch (error) {
+    showStatus(`Could not remove the saved session: ${error instanceof Error ? error.message : String(error)}`, true);
+    return;
+  }
   await switchEditorMode('markdown');
   api?.clearSession();
   api = null;
@@ -1483,6 +1582,8 @@ async function cleanHistory(manual: boolean): Promise<void> {
 settingsButton.addEventListener('click', () => {
   if (busy) return;
   historyRetention.value = String(historyRetentionDays);
+  themePreferenceInput.value = themePreference;
+  wysiwygWarningSetting.checked = showWysiwygWarning;
   settingsDialog.showModal();
 });
 byId<HTMLButtonElement>('settings-close').addEventListener('click', () => settingsDialog.close());
@@ -1490,6 +1591,11 @@ settingsForm.addEventListener('submit', event => {
   event.preventDefault();
   if (!api || busy) return;
   const days = Number(historyRetention.value);
+  const theme = themePreferenceInput.value;
+  if (theme !== 'auto' && theme !== 'light' && theme !== 'dark') {
+    showStatus('Select a valid appearance.', true);
+    return;
+  }
   if (!Number.isInteger(days) || days < 0 || days > 36500) {
     showStatus('Enter a whole number between 0 and 36500 days.', true);
     return;
@@ -1498,7 +1604,12 @@ settingsForm.addEventListener('submit', event => {
       !window.confirm('History older than this period will be permanently deleted while the app is open. Close other Joplin clients during cleanup. Enable this setting?')) return;
   try {
     localStorage.setItem(api.settingsKey(), String(days));
+    localStorage.setItem(themeStorageKey, theme);
+    localStorage.setItem(wysiwygWarningStorageKey, String(wysiwygWarningSetting.checked));
     historyRetentionDays = days;
+    themePreference = theme;
+    showWysiwygWarning = wysiwygWarningSetting.checked;
+    applyTheme();
     settingsDialog.close();
     scheduleHistoryCleanup(30000);
     setBusy(false);

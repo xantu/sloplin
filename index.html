@@ -12,14 +12,15 @@
       <header class="topbar">
         <span class="brand">Sloplin</span>
         <div class="topbar-right">
-          <span id="connection-state" class="connection-state">Not connected</span>
+          <span id="connection-state" class="connection-state">Loading…</span>
           <button id="settings-button" class="button button-quiet" type="button" hidden>Settings</button>
           <button id="disconnect-button" class="button button-quiet" type="button" hidden>Disconnect</button>
         </div>
       </header>
 
       <main>
-        <section id="connect-panel" class="connect-panel">
+        <section id="connection-loading" class="connect-panel" role="status">Loading Sloplin…</section>
+        <section id="connect-panel" class="connect-panel" hidden>
           <form id="connect-form" class="connect-card">
             <h2>Connect to Joplin Server</h2>
             <label id="server-url-label" hidden>
@@ -45,8 +46,6 @@
             <button id="connect-button" class="button button-primary button-wide" type="submit" disabled>
               Connect
             </button>
-            <p class="encryption-warning">Encrypted sync targets are read-only; decryption is not implemented.</p>
-            <p class="form-footnote">Credentials and the session token stay in memory and are cleared on disconnect.</p>
           </form>
         </section>
 
@@ -242,6 +241,18 @@
         <dialog id="settings-dialog" aria-labelledby="settings-title">
           <form id="settings-form" class="settings-content">
             <h2 id="settings-title">Settings</h2>
+            <label>Appearance
+              <select id="theme-preference">
+                <option value="auto">Auto</option>
+                <option value="light">Light</option>
+                <option value="dark">Dark</option>
+              </select>
+            </label>
+            <label class="checkbox-setting">
+              <input id="wysiwyg-warning-setting" type="checkbox" />
+              Warn when rich-text editing may change Markdown
+            </label>
+            <p>Rich-text edits may change formatting or unsupported content even when the warning is disabled.</p>
             <label>Keep note history for (days; 0 disables cleanup)
               <input id="history-retention" type="number" min="0" max="36500" step="1" required />
             </label>

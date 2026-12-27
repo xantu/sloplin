@@ -1,4 +1,7 @@
 import { expect, test as base } from '@playwright/test';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { connect, MockJoplinServer, noteContent, noteId, openMarkdownNote } from './mock-server';
 
 const test = base.extend<{ server: MockJoplinServer }>({
@@ -52,6 +55,153 @@ test('rejects an insecure remote preset URL', async ({ page }) => {
   await page.goto('/');
   await expect(page.locator('#status-message')).toContainText('Use HTTPS for remote servers');
   await expect(page.locator('#connect-button')).toBeDisabled();
+});
+
+test('restores a saved session across pages and clears it on disconnect', async ({ page, context, server }) => {
+  await connect(page, server);
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('sloplin:session') ?? 'null'));
+  expect(saved).toEqual({ url: server.url, session: { id: 'test-session', user_id: 'test-user' } });
+  await page.reload();
+  await expect(page.locator('#workspace')).toBeVisible();
+  const reopened = await context.newPage();
+  await reopened.goto('/');
+  await expect(reopened.locator('#workspace')).toBeVisible();
+  expect(server.loginCount).toBe(1);
+  await reopened.locator('#disconnect-button').click();
+  await expect(reopened.locator('#connect-panel')).toBeVisible();
+  await reopened.reload();
+  await expect(reopened.locator('#connect-panel')).toBeVisible();
+  expect(await reopened.evaluate(() => localStorage.getItem('sloplin:session'))).toBeNull();
+  expect(server.loginCount).toBe(1);
+});
+
+test('does not show the login form while restoring a saved session', async ({ page, server }) => {
+  await connect(page, server);
+  let release = () => {};
+  let notify = () => {};
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const started = new Promise<void>(resolve => { notify = resolve; });
+  await page.route('**/api/items/root:/info.json:/content', async route => {
+    notify();
+    await gate;
+    await route.continue();
+  });
+  try {
+    await page.reload();
+    await started;
+    await expect(page.locator('#connection-loading')).toBeVisible();
+    await expect(page.locator('#connect-panel')).toBeHidden();
+    await expect(page.locator('#workspace')).toBeHidden();
+  } finally {
+    release();
+  }
+  await expect(page.locator('#workspace')).toBeVisible();
+  await expect(page.locator('#connection-loading')).toBeHidden();
+  await expect(page.locator('#connect-panel')).toBeHidden();
+});
+
+test('restores the session after restarting the browser', async ({ playwright, browserName, server }) => {
+  const profile = await mkdtemp(join(tmpdir(), 'sloplin-browser-'));
+  let context = await playwright[browserName].launchPersistentContext(profile, { headless: true, baseURL: 'http://127.0.0.1:5173' });
+  try {
+    let page = await context.newPage();
+    await connect(page, server);
+    await context.close();
+    context = await playwright[browserName].launchPersistentContext(profile, { headless: true, baseURL: 'http://127.0.0.1:5173' });
+    page = await context.newPage();
+    await page.goto('http://127.0.0.1:5173/');
+    await expect(page.locator('#workspace')).toBeVisible();
+    expect(server.loginCount).toBe(1);
+  } finally {
+    await context.close();
+    await rm(profile, { recursive: true, force: true });
+  }
+});
+
+test('keeps a saved session for retry after a temporary server failure', async ({ page, server }) => {
+  await connect(page, server);
+  server.failSync = true;
+  await page.reload();
+  await expect(page.locator('#status-message')).toContainText('Could not restore the saved session');
+  await expect(page.locator('#connect-panel')).toBeVisible();
+  expect(await page.evaluate(() => localStorage.getItem('sloplin:session'))).not.toBeNull();
+  server.failSync = false;
+  await page.reload();
+  await expect(page.locator('#workspace')).toBeVisible();
+  expect(server.loginCount).toBe(1);
+});
+
+test('does not restore a saved session for a different locked server', async ({ page, server }) => {
+  await connect(page, server);
+  await page.route('**/sloplin-config.txt', route => route.fulfill({ body: 'true\nhttps://other.example.com' }));
+  await page.reload();
+  await expect(page.locator('#status-message')).toContainText('different server');
+  await expect(page.locator('#connect-panel')).toBeVisible();
+  await expect(page.locator('#server-url-label')).toBeHidden();
+  expect(server.loginCount).toBe(1);
+});
+
+test('appearance follows the browser unless overridden and persists', async ({ page, server }) => {
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await connect(page, server);
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await expect(page.locator('html')).toHaveCSS('background-color', 'rgb(24, 26, 27)');
+  await page.emulateMedia({ colorScheme: 'light' });
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  await page.locator('#settings-button').click();
+  await expect(page.locator('#theme-preference')).toHaveValue('auto');
+  await page.locator('#theme-preference').selectOption('dark');
+  await page.getByRole('button', { name: 'Save settings' }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await page.reload();
+  await expect(page.locator('#workspace')).toBeVisible();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await page.locator('#settings-button').click();
+  await expect(page.locator('#theme-preference')).toHaveValue('dark');
+  await page.locator('#theme-preference').selectOption('light');
+  await page.getByRole('button', { name: 'Save settings' }).click();
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  await page.locator('#settings-button').click();
+  await page.locator('#theme-preference').selectOption('auto');
+  await page.getByRole('button', { name: 'Save settings' }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+});
+
+test('the rich-text warning can be disabled and re-enabled', async ({ page, server }) => {
+  server.items.set(`${noteId}.md`, noteContent('==highlighted=='));
+  await connect(page, server);
+  let warnings = 0;
+  page.on('dialog', async dialog => {
+    warnings++;
+    await dialog.dismiss();
+  });
+  await page.locator('#notes-list').getByRole('button', { name: /Example note/ }).click();
+  await expect.poll(() => warnings).toBe(1);
+  await expect(page.locator('#note-body')).toBeVisible();
+
+  await page.locator('#settings-button').click();
+  const setting = page.locator('#wysiwyg-warning-setting');
+  await expect(setting).toBeChecked();
+  await setting.uncheck();
+  await page.getByRole('button', { name: 'Save settings' }).click();
+  await page.locator('#wysiwyg-mode-button').click();
+  await expect(page.locator('#wysiwyg-editor .ProseMirror')).toBeVisible();
+  expect(warnings).toBe(1);
+
+  await page.reload();
+  await expect(page.locator('#workspace')).toBeVisible();
+  await page.locator('#notes-list').getByRole('button', { name: /Example note/ }).click();
+  await expect(page.locator('#wysiwyg-editor .ProseMirror')).toBeVisible();
+  expect(warnings).toBe(1);
+  await page.locator('#settings-button').click();
+  await expect(setting).not.toBeChecked();
+  await setting.check();
+  await page.getByRole('button', { name: 'Save settings' }).click();
+  await page.locator('#markdown-mode-button').click();
+  await page.locator('#wysiwyg-mode-button').click();
+  await expect.poll(() => warnings).toBe(2);
+  await expect(page.locator('#note-body')).toBeVisible();
 });
 
 test('loads paginated items and preserves typing during a slow autosave', async ({ page, server }) => {
