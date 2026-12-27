@@ -17,3 +17,5 @@ jobs:
         run: docker build --target e2e -t sloplin-e2e .
       - name: Build runtime image
         run: docker build -t sloplin .
+      - name: Test runtime configuration
+        run: sh test/runtime-config.sh sloplin

@@ -22,7 +22,7 @@
         <section id="connect-panel" class="connect-panel">
           <form id="connect-form" class="connect-card">
             <h2>Connect to Joplin Server</h2>
-            <label>
+            <label id="server-url-label" hidden>
               Server URL
               <input
                 id="server-url"
@@ -30,6 +30,7 @@
                 type="url"
                 placeholder="https://joplin.example.com"
                 autocomplete="url"
+                disabled
                 required
               />
             </label>
@@ -41,10 +42,10 @@
               Password
               <input id="password" name="password" type="password" autocomplete="current-password" required />
             </label>
-            <button id="connect-button" class="button button-primary button-wide" type="submit">
+            <button id="connect-button" class="button button-primary button-wide" type="submit" disabled>
               Connect
             </button>
-            <p class="prototype-warning">Beta: back up important notes. Encrypted sync targets are read-only; decryption is not implemented.</p>
+            <p class="encryption-warning">Encrypted sync targets are read-only; decryption is not implemented.</p>
             <p class="form-footnote">Credentials and the session token stay in memory and are cleared on disconnect.</p>
           </form>
         </section>

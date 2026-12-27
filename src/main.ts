@@ -376,6 +376,8 @@ const byId = <T extends HTMLElement>(id: string): T => {
 const connectPanel = byId<HTMLElement>('connect-panel');
 const connectForm = byId<HTMLFormElement>('connect-form');
 const connectButton = byId<HTMLButtonElement>('connect-button');
+const serverUrlLabel = byId<HTMLLabelElement>('server-url-label');
+const serverUrlInput = byId<HTMLInputElement>('server-url');
 const workspace = byId<HTMLElement>('workspace');
 const connectionState = byId<HTMLElement>('connection-state');
 const disconnectButton = byId<HTMLButtonElement>('disconnect-button');
@@ -476,6 +478,7 @@ const supportedImageTypes = new Set(['image/png', 'image/jpeg', 'image/gif', 'im
 
 let api: JoplinApi | null = null;
 let writesAllowed = false;
+let lockedServerUrl: string | null = null;
 let revisionServiceEnabled = true;
 let notes: ListedNote[] = [];
 let notebooks: Notebook[] = [];
@@ -1086,24 +1089,54 @@ async function refreshItems(): Promise<void> {
   }
 }
 
+function parseServerUrl(rawUrl: string): URL {
+  const parsedUrl = new URL(rawUrl);
+  const isLoopback = ['localhost', '127.0.0.1', '[::1]'].includes(parsedUrl.hostname);
+  if (parsedUrl.protocol !== 'https:' && !(parsedUrl.protocol === 'http:' && isLoopback)) {
+    throw new Error('Use HTTPS for remote servers. Plain HTTP is allowed only for localhost.');
+  }
+  if (parsedUrl.username || parsedUrl.password || parsedUrl.search || parsedUrl.hash) {
+    throw new Error('Enter only the server base URL, without credentials, query parameters, or a fragment.');
+  }
+  return parsedUrl;
+}
+
+async function loadServerConfiguration(): Promise<void> {
+  try {
+    const response = await fetch('/sloplin-config.txt', { cache: 'no-store' });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const lines = (await response.text()).split('\n');
+    if (lines.length !== 2 || !['true', 'false'].includes(lines[0]) || lines[1].includes('\r')) {
+      throw new Error('Invalid server configuration.');
+    }
+    const serverUrl = lines[1].trim();
+    const locked = lines[0] === 'true';
+    if (locked && !serverUrl) throw new Error('LOCK_SERVER_URL requires JOPLIN_SERVER_URL.');
+    if (serverUrl) parseServerUrl(serverUrl);
+    serverUrlInput.value = serverUrl;
+    serverUrlInput.readOnly = locked;
+    serverUrlLabel.hidden = locked;
+    lockedServerUrl = locked ? serverUrl : null;
+    serverUrlInput.disabled = false;
+    connectButton.disabled = false;
+  } catch (error) {
+    showStatus(`Could not load Sloplin configuration: ${error instanceof Error ? error.message : String(error)}`, true);
+    window.clearTimeout(statusTimer);
+  }
+}
+
+void loadServerConfiguration();
+
 connectForm.addEventListener('submit', async event => {
   event.preventDefault();
   if (busy) return;
 
-  const baseUrlInput = byId<HTMLInputElement>('server-url');
   const emailInput = byId<HTMLInputElement>('email');
   const passwordInput = byId<HTMLInputElement>('password');
-  const rawUrl = baseUrlInput.value.trim();
+  const rawUrl = lockedServerUrl ?? serverUrlInput.value.trim();
 
   try {
-    const parsedUrl = new URL(rawUrl);
-    const isLoopback = ['localhost', '127.0.0.1', '[::1]'].includes(parsedUrl.hostname);
-    if (parsedUrl.protocol !== 'https:' && !(parsedUrl.protocol === 'http:' && isLoopback)) {
-      throw new Error('Use HTTPS for remote servers. Plain HTTP is allowed only for localhost.');
-    }
-    if (parsedUrl.username || parsedUrl.password || parsedUrl.search || parsedUrl.hash) {
-      throw new Error('Enter only the server base URL, without credentials, query parameters, or a fragment.');
-    }
+    const parsedUrl = parseServerUrl(rawUrl);
 
     setBusy(true);
     api = new JoplinApi(parsedUrl.toString().replace(/\/+$/, ''));

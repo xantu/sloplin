@@ -10,6 +10,50 @@ const test = base.extend<{ server: MockJoplinServer }>({
   },
 });
 
+test('a configured server URL is editable unless locked', async ({ page }) => {
+  await page.route('**/sloplin-config.txt', route => route.fulfill({ body: 'false\nhttps://joplin.example.com' }));
+  await page.goto('/');
+  await expect(page.locator('#server-url')).toHaveValue('https://joplin.example.com');
+  await expect(page.locator('#server-url-label')).toBeVisible();
+  await expect(page.locator('#server-url')).toBeEditable();
+  await page.locator('#server-url').fill('https://another.example.com');
+  await expect(page.locator('#connect-button')).toBeEnabled();
+});
+
+test('a locked server URL is hidden and used for login', async ({ page, server }) => {
+  await page.route('**/sloplin-config.txt', route => route.fulfill({ body: `true\n${server.url}` }));
+  await page.goto('/');
+  const url = page.locator('#server-url');
+  await expect(url).toHaveValue(server.url);
+  await expect(page.locator('#server-url-label')).toBeHidden();
+  await expect(url).toBeHidden();
+  await expect(url).not.toBeEditable();
+  await url.evaluate(element => { (element as HTMLInputElement).value = 'https://another.example.com'; });
+  await page.locator('#email').fill('test@example.com');
+  await page.locator('#password').fill('test-password');
+  await page.locator('#connect-button').click();
+  await expect(page.locator('#workspace')).toBeVisible();
+});
+
+test('invalid or unavailable server configuration prevents login', async ({ page }) => {
+  await page.route('**/sloplin-config.txt', route => route.fulfill({ body: 'true\n' }));
+  await page.goto('/');
+  await expect(page.locator('#status-message')).toContainText('requires JOPLIN_SERVER_URL');
+  await expect(page.locator('#connect-button')).toBeDisabled();
+  await page.unrouteAll();
+  await page.route('**/sloplin-config.txt', route => route.fulfill({ status: 503 }));
+  await page.reload();
+  await expect(page.locator('#status-message')).toContainText('HTTP 503');
+  await expect(page.locator('#connect-button')).toBeDisabled();
+});
+
+test('rejects an insecure remote preset URL', async ({ page }) => {
+  await page.route('**/sloplin-config.txt', route => route.fulfill({ body: 'false\nhttp://joplin.example.com' }));
+  await page.goto('/');
+  await expect(page.locator('#status-message')).toContainText('Use HTTPS for remote servers');
+  await expect(page.locator('#connect-button')).toBeDisabled();
+});
+
 test('loads paginated items and preserves typing during a slow autosave', async ({ page, server }) => {
   await connect(page, server);
   await expect(page.locator('#notebooks-list')).toContainText('Notebook');
