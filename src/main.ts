@@ -683,7 +683,7 @@ function setBusy(value: boolean): void {
   noteTodoDue.disabled = value || readOnly || !noteIsTodo.checked;
   tagsButton.disabled = value || !writesAllowed || !selectedNote || readOnly;
   attachButton.disabled = value || !writesAllowed || !selectedNote || readOnly;
-  exportButton.disabled = value || noteUnavailable(selectedNote) || noteForm.hidden;
+  exportButton.disabled = value || noteUnavailable(selectedNote) || Boolean(noteForm.hidden);
   historyButton.disabled = value || !selectedNote || noteUnavailable(selectedNote);
   manageTagsButton.disabled = value || !writesAllowed;
   manageTagCreate.disabled = value || !writesAllowed;
