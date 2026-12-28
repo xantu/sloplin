@@ -81,6 +81,8 @@ test('selects notes with modifiers, context menu, and touch-friendly checkboxes'
   await connect(page, server);
   const rows = page.locator('#notes-list .note-row');
   await rows.filter({ hasText: 'Alpha' }).click();
+  await expect(page.locator('#note-title')).toHaveValue('Alpha');
+  await expect(rows.filter({ hasText: 'Alpha' })).toBeEnabled();
   await expect(page.locator('#selection-toolbar')).toBeHidden();
   const firstRowTop = await rows.first().evaluate(row => row.getBoundingClientRect().top);
   await rows.filter({ hasText: 'Charlie' }).click({ modifiers: ['Shift'] });
