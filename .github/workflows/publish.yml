@@ -1,0 +1,70 @@
+name: Publish image
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "New stable version (for example, 0.4.2)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: publish-image
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate release input
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+            echo "::error::Publish releases from main."
+            exit 1
+          fi
+          if [[ ! "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || (( ${#VERSION} > 128 )); then
+            echo "::error::Enter a stable version such as 0.4.2."
+            exit 1
+          fi
+
+      - uses: actions/checkout@v7
+      - name: Build and run unit tests
+        run: docker build --target build -t sloplin-release-build .
+      - name: Audit dependencies
+        run: docker run --rm sloplin-release-build npm audit --audit-level=high
+      - name: Run browser integration tests
+        run: docker build --target e2e -t sloplin-release-e2e .
+      - name: Build runtime image
+        run: docker build -t sloplin-release .
+      - name: Test runtime configuration
+        run: sh test/runtime-config.sh sloplin-release
+
+      - name: Publish image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          versions="$(gh api --paginate --slurp "/users/xantu/packages/container/sloplin/versions?per_page=100")"
+          existing="$(jq -r --arg version "$VERSION" '[.[][] | .metadata.container.tags[]? | select(. == $version)] | length' <<< "$versions")"
+          if (( existing > 0 )); then
+            echo "::error::Image version $VERSION already exists."
+            exit 1
+          fi
+          highest="$(jq -r '[.[][] | .metadata.container.tags[]? | select(test("^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"))] | unique | .[]' <<< "$versions" | sort -V | tail -n 1)"
+          if [[ -n "$highest" && "$(printf '%s\n%s\n' "$highest" "$VERSION" | sort -V | tail -n 1)" != "$VERSION" ]]; then
+            echo "::error::Image version must be newer than $highest."
+            exit 1
+          fi
+
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker tag sloplin-release "ghcr.io/xantu/sloplin:$VERSION"
+          docker tag sloplin-release ghcr.io/xantu/sloplin:latest
+          docker push "ghcr.io/xantu/sloplin:$VERSION"
+          docker push ghcr.io/xantu/sloplin:latest
+          printf 'Published `ghcr.io/xantu/sloplin:%s` and `:latest`.\n' "$VERSION" >> "$GITHUB_STEP_SUMMARY"
