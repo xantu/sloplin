@@ -1,18 +1,19 @@
 version: 2
+multi-ecosystem-groups:
+  dependencies:
+    schedule:
+      interval: monthly
+
 updates:
   - package-ecosystem: npm
     directory: /
-    schedule:
-      interval: monthly
-    groups:
-      milkdown:
-        patterns:
-          - "@milkdown/*"
+    patterns: ["*"]
+    multi-ecosystem-group: dependencies
 
   - package-ecosystem: docker
     directory: /
-    schedule:
-      interval: monthly
+    patterns: ["*"]
+    multi-ecosystem-group: dependencies
 
   - package-ecosystem: github-actions
     directory: /

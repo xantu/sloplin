@@ -39,9 +39,3 @@ On Joplin Server, make sure to allow the remote URL of Sloplin:
 ```text
 CORS_ALLOWED_DOMAINS=https://sloplin.example.com
 ```
-
-## Dependency maintenance
-
-Dependabot checks npm dependencies, Docker base images, and GitHub Actions monthly. Security updates for supported dependencies can open pull requests independently of that schedule. Docker base-image vulnerabilities do not trigger Dependabot security pull requests.
-
-The Playwright package and test image versions must match. Review and merge dependency updates before publishing a new image.
