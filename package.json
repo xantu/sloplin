@@ -21,7 +21,7 @@
     "diff-match-patch": "1.0.5"
   },
   "devDependencies": {
-    "@playwright/test": "1.56.1",
+    "@playwright/test": "1.66.1",
     "@types/diff-match-patch": "1.0.36",
     "typescript": "7.1.2",
     "vite": "8.4.6"
