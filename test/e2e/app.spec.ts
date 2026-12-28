@@ -2,6 +2,7 @@ import { expect, test as base } from '@playwright/test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { getItemType, parseNote } from '../../src/joplin-items';
 import { connect, MockJoplinServer, noteContent, noteId, openMarkdownNote } from './mock-server';
 
 const test = base.extend<{ server: MockJoplinServer }>({
@@ -11,6 +12,126 @@ const test = base.extend<{ server: MockJoplinServer }>({
     await use(server);
     await server.close();
   },
+});
+
+const secondNoteId = 'cccccccccccccccccccccccccccccccc';
+const thirdNoteId = 'dddddddddddddddddddddddddddddddd';
+const batchTagId = 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee';
+
+function addSelectionFixtures(server: MockJoplinServer): void {
+  server.items.set(`${noteId}.md`, noteContent('First body', 'Alpha'));
+  server.items.set(`${secondNoteId}.md`, noteContent('Second body', 'Bravo').replaceAll(noteId, secondNoteId));
+  server.items.set(`${thirdNoteId}.md`, noteContent('Third body', 'Charlie').replaceAll(noteId, thirdNoteId));
+  server.items.set(`${batchTagId}.md`, `Example tag\n\nid: ${batchTagId}\nencryption_applied: 0\ntype_: 5`);
+}
+
+test('selects notes with modifiers, context menu, and touch-friendly checkboxes', async ({ page, server }) => {
+  addSelectionFixtures(server);
+  await connect(page, server);
+  const rows = page.locator('#notes-list .note-row');
+  await rows.filter({ hasText: 'Alpha' }).click();
+  await expect(page.locator('#selection-toolbar')).toBeHidden();
+  const firstRowTop = await rows.first().evaluate(row => row.getBoundingClientRect().top);
+  await rows.filter({ hasText: 'Charlie' }).click({ modifiers: ['Shift'] });
+  await expect(page.locator('#selection-toolbar')).toBeVisible();
+  await expect(page.locator('#selection-count')).toHaveText('3 notes selected');
+  expect(await rows.first().evaluate(row => row.getBoundingClientRect().top)).toBe(firstRowTop);
+  const listBottom = await page.locator('#notes-list').evaluate(list => list.getBoundingClientRect().bottom);
+  const toolbarTop = await page.locator('#selection-toolbar').evaluate(toolbar => toolbar.getBoundingClientRect().top);
+  expect(toolbarTop).toBe(listBottom);
+  await expect(page.locator('#note-title')).toHaveValue('Alpha');
+  await rows.filter({ hasText: 'Bravo' }).click({ modifiers: ['ControlOrMeta'] });
+  await expect(page.locator('#selection-count')).toHaveText('2 notes selected');
+  await rows.filter({ hasText: 'Alpha' }).click({ button: 'right' });
+  await expect(page.locator('#note-context-menu')).toBeVisible();
+  await expect(page.locator('#selection-count')).toHaveText('2 notes selected');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#note-context-menu')).toBeHidden();
+  await rows.filter({ hasText: 'Bravo' }).click({ button: 'right' });
+  await expect(page.locator('#selection-count')).toHaveText('1 note selected');
+  await expect(page.locator('#selection-toolbar')).toBeHidden();
+  await expect(rows.filter({ hasText: 'Bravo' })).toHaveAttribute('aria-pressed', 'true');
+  await page.keyboard.press('Escape');
+  await rows.filter({ hasText: 'Bravo' }).press('Shift+F10');
+  await expect(page.locator('#note-context-menu')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.locator('#select-notes-button').click();
+  await page.getByRole('checkbox', { name: 'Select Charlie' }).check();
+  await expect(page.locator('#selection-count')).toHaveText('2 notes selected');
+  await page.locator('#note-search').fill('Charlie');
+  await expect(page.locator('#selection-count')).toHaveText('1 note selected');
+});
+
+test('reports partial batch move failures without overwriting an unsaved draft', async ({ page, server }) => {
+  addSelectionFixtures(server);
+  await connect(page, server);
+  const rows = page.locator('#notes-list .note-row');
+  await rows.filter({ hasText: 'Alpha' }).click();
+  await page.locator('#markdown-mode-button').click();
+  await page.locator('#note-body').fill('Unsaved draft');
+  await rows.filter({ hasText: 'Bravo' }).click({ modifiers: ['ControlOrMeta'] });
+  await page.locator('#selection-toolbar [data-note-action="move"]').click();
+  await expect(page.locator('#status-message')).toContainText('Save the open note');
+  await expect(page.locator('#note-body')).toHaveValue('Unsaved draft');
+  await page.locator('#note-body').fill('First body');
+  server.failNextNoteWrite = true;
+  await page.locator('#selection-toolbar [data-note-action="move"]').click();
+  await page.locator('#batch-move-parent').selectOption('000000000000000000000000000000F1');
+  await page.locator('#batch-move-form').getByRole('button', { name: 'Move', exact: true }).click();
+  await expect(page.locator('#status-message')).toContainText('1 succeeded');
+  await expect(page.locator('#status-message')).toContainText('1 failed: Alpha');
+  expect(server.items.get(`${noteId}.md`)).toContain('parent_id: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb');
+  expect(server.items.get(`${secondNoteId}.md`)).toContain('parent_id: 000000000000000000000000000000F1');
+});
+
+test('preserves an unrelated draft and refuses to overwrite a remotely changed note', async ({ page, server }) => {
+  addSelectionFixtures(server);
+  await connect(page, server);
+  const rows = page.locator('#notes-list .note-row');
+  await rows.filter({ hasText: 'Alpha' }).click();
+  await page.locator('#markdown-mode-button').click();
+  await page.locator('#note-body').fill('Draft remains here');
+  await rows.filter({ hasText: 'Bravo' }).click({ button: 'right' });
+  await expect(page.locator('#note-body')).toHaveValue('Draft remains here');
+  server.items.set(`${secondNoteId}.md`, noteContent('Changed on server', 'Bravo').replaceAll(noteId, secondNoteId));
+  await page.locator('#note-context-menu [data-note-action="move"]').click();
+  await page.locator('#batch-move-parent').selectOption('000000000000000000000000000000F1');
+  await page.locator('#batch-move-form').getByRole('button', { name: 'Move', exact: true }).click();
+  await expect(page.locator('#status-message')).toContainText('Note changed on the server');
+  expect(server.items.get(`${secondNoteId}.md`)).toContain('Changed on server');
+  expect(server.items.get(`${secondNoteId}.md`)).toContain('parent_id: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb');
+  await expect(page.locator('#note-body')).toHaveValue('Draft remains here');
+});
+
+test('adds and removes tags in batches and trashes and restores selected notes', async ({ page, server }) => {
+  addSelectionFixtures(server);
+  await connect(page, server);
+  const rows = page.locator('#notes-list .note-row');
+  await rows.filter({ hasText: 'Alpha' }).click();
+  await rows.filter({ hasText: 'Bravo' }).click({ modifiers: ['ControlOrMeta'] });
+  await rows.filter({ hasText: 'Alpha' }).click({ button: 'right' });
+  await page.locator('#note-context-menu [data-note-action="tags"]').click();
+  await page.locator('#batch-tag-options').getByLabel('Example tag').check();
+  await page.locator('#batch-tags-form').getByRole('button', { name: 'Apply' }).click();
+  await expect(page.locator('#status-message')).toContainText('2 succeeded');
+  const links = () => [...server.items.values()].filter(item => item.includes(`tag_id: ${batchTagId}`));
+  expect(links()).toHaveLength(2);
+  await page.locator('#selection-toolbar [data-note-action="tags"]').click();
+  await page.locator('#batch-tags-action').selectOption('remove');
+  await page.locator('#batch-tag-options').getByLabel('Example tag').check();
+  await page.locator('#batch-tags-form').getByRole('button', { name: 'Apply' }).click();
+  await expect.poll(() => links().length).toBe(0);
+  page.once('dialog', dialog => dialog.accept());
+  await page.locator('#selection-toolbar [data-note-action="trash"]').click();
+  await expect(page.locator('#status-message')).toContainText('2 succeeded');
+  await expect(rows.filter({ hasText: 'Alpha' })).toHaveCount(0);
+  await page.locator('#trash-button').click();
+  await page.locator('#select-notes-button').click();
+  await page.getByRole('checkbox', { name: 'Select Alpha' }).check();
+  await page.getByRole('checkbox', { name: 'Select Bravo' }).check();
+  await page.locator('#selection-toolbar [data-note-action="restore"]').click();
+  await expect.poll(() => server.items.get(`${noteId}.md`)).toContain('deleted_time: 0');
+  await expect.poll(() => server.items.get(`${secondNoteId}.md`)).toContain('deleted_time: 0');
 });
 
 test('a configured server URL is editable unless locked', async ({ page }) => {
@@ -202,6 +323,73 @@ test('the rich-text warning can be disabled and re-enabled', async ({ page, serv
   await page.locator('#wysiwyg-mode-button').click();
   await expect.poll(() => warnings).toBe(2);
   await expect(page.locator('#note-body')).toBeVisible();
+});
+
+test('explicitly saving after the rich-text warning applies the conversion and keeps a revision', async ({ page, server }) => {
+  const original = '<span>highlighted</span>\n\n\n\nNext paragraph';
+  server.items.set(`${noteId}.md`, noteContent(original));
+  await connect(page, server);
+  let warnings = 0;
+  page.on('dialog', async dialog => { warnings++; await dialog.accept(); });
+  await page.locator('#notes-list').getByRole('button', { name: /Example note/ }).click();
+  await expect(page.locator('#wysiwyg-editor .ProseMirror')).toBeVisible();
+  expect(warnings).toBe(1);
+  await page.locator('#markdown-mode-button').click();
+  await expect(page.locator('#note-body')).toHaveValue(original);
+  await page.locator('#wysiwyg-mode-button').click();
+  await expect.poll(() => warnings).toBe(2);
+  expect(parseNote(server.items.get(`${noteId}.md`) ?? '').body).toBe(original);
+  await page.locator('#save-button').click();
+  await expect.poll(() => parseNote(server.items.get(`${noteId}.md`) ?? '').body).not.toBe(original);
+  const saved = parseNote(server.items.get(`${noteId}.md`) ?? '').body;
+  expect(saved.trimEnd()).not.toBe(original);
+  expect([...server.items.values()].some(item => getItemType(item) === 13)).toBe(true);
+  await page.locator('#markdown-mode-button').click();
+  await expect(page.locator('#note-body')).toHaveValue(saved);
+  await page.locator('#wysiwyg-mode-button').click();
+  await expect(page.locator('#wysiwyg-editor .ProseMirror')).toBeVisible();
+  expect(warnings).toBe(3);
+});
+
+test('saving in rich-text mode applies the conversion with warnings disabled', async ({ page, server }) => {
+  const original = '<span>highlighted</span>\n\n\n\nNext paragraph';
+  server.items.set(`${noteId}.md`, noteContent(original));
+  await page.addInitScript(() => localStorage.setItem('sloplin:wysiwyg-warning', 'false'));
+  await connect(page, server);
+  page.on('dialog', dialog => { throw new Error(`Unexpected dialog: ${dialog.message()}`); });
+  await page.locator('#notes-list').getByRole('button', { name: /Example note/ }).click();
+  await expect(page.locator('#wysiwyg-editor .ProseMirror')).toBeVisible();
+  await page.locator('#save-button').click();
+  await expect.poll(() => parseNote(server.items.get(`${noteId}.md`) ?? '').body).not.toBe(original);
+});
+
+test('does not repeat a formatting-only warning after saving the converted Markdown', async ({ page, server }) => {
+  const original = 'First paragraph\n\n\n\nSecond paragraph';
+  server.items.set(`${noteId}.md`, noteContent(original));
+  await connect(page, server);
+  let warnings = 0;
+  page.on('dialog', async dialog => { warnings++; await dialog.accept(); });
+  await page.locator('#notes-list').getByRole('button', { name: /Example note/ }).click();
+  await expect(page.locator('#wysiwyg-editor .ProseMirror')).toBeVisible();
+  expect(warnings).toBe(1);
+  await page.locator('#save-button').click();
+  await expect.poll(() => parseNote(server.items.get(`${noteId}.md`) ?? '').body.trimEnd()).not.toBe(original);
+  await page.locator('#markdown-mode-button').click();
+  await page.locator('#wysiwyg-mode-button').click();
+  await expect(page.locator('#wysiwyg-editor .ProseMirror')).toBeVisible();
+  expect(warnings).toBe(1);
+});
+
+test('autosaving only a title change keeps the original unedited Markdown', async ({ page, server }) => {
+  const original = '<span>highlighted</span>';
+  server.items.set(`${noteId}.md`, noteContent(original));
+  await connect(page, server);
+  page.on('dialog', dialog => dialog.accept());
+  await page.locator('#notes-list').getByRole('button', { name: /Example note/ }).click();
+  await expect(page.locator('#wysiwyg-editor .ProseMirror')).toBeVisible();
+  await page.locator('#note-title').fill('Updated title');
+  await expect.poll(() => parseNote(server.items.get(`${noteId}.md`) ?? '').title, { timeout: 10_000 }).toBe('Updated title');
+  expect(parseNote(server.items.get(`${noteId}.md`) ?? '').body).toBe(original);
 });
 
 test('loads paginated items and preserves typing during a slow autosave', async ({ page, server }) => {

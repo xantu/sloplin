@@ -83,6 +83,7 @@
               </div>
               <button id="new-note-button" class="button button-icon" type="button" aria-label="Create note" title="Create note">+</button>
               <button id="new-todo-button" type="button">New to-do</button>
+              <button id="select-notes-button" type="button" aria-pressed="false">Select</button>
             </div>
             <div class="note-filters">
               <input id="note-search" type="search" aria-label="Search notes" aria-describedby="search-hint" placeholder="Search title and text" />
@@ -100,6 +101,14 @@
               <button id="next-note-button" type="button" disabled>Next note</button>
             </div>
             <div id="notes-list" class="notes-list" aria-label="Notes"></div>
+            <div id="selection-toolbar" class="selection-toolbar" role="group" aria-label="Selected notes" hidden>
+              <span id="selection-count" aria-live="polite"></span>
+              <button type="button" data-note-action="move">Move</button>
+              <button type="button" data-note-action="tags">Tags</button>
+              <button type="button" data-note-action="trash">Trash</button>
+              <button type="button" data-note-action="restore">Restore</button>
+              <button id="clear-selection-button" type="button">Clear</button>
+            </div>
           </aside>
 
           <section class="editor-panel" aria-label="Note editor">
@@ -184,6 +193,27 @@
 
         <div id="read-only-warning" class="read-only-warning" role="status" hidden>Read-only: this sync configuration is not supported for writing.</div>
         <div id="status-message" class="status-message" role="status" aria-live="polite" hidden></div>
+        <div id="note-context-menu" class="note-context-menu" role="group" aria-label="Note actions" hidden>
+          <button type="button" data-note-action="move">Move</button>
+          <button type="button" data-note-action="tags">Tags</button>
+          <button type="button" data-note-action="trash">Trash</button>
+          <button type="button" data-note-action="restore">Restore</button>
+        </div>
+        <dialog id="batch-move-dialog">
+          <form id="batch-move-form">
+            <h2>Move selected notes</h2>
+            <label>Notebook<select id="batch-move-parent" required></select></label>
+            <div class="panel-actions"><button type="button" id="batch-move-cancel">Cancel</button><button type="submit">Move</button></div>
+          </form>
+        </dialog>
+        <dialog id="batch-tags-dialog">
+          <form id="batch-tags-form">
+            <h2>Tag selected notes</h2>
+            <label>Action<select id="batch-tags-action"><option value="add">Add tags</option><option value="remove">Remove tags</option></select></label>
+            <div id="batch-tag-options"></div>
+            <div class="panel-actions"><button type="button" id="batch-tags-cancel">Cancel</button><button type="submit">Apply</button></div>
+          </form>
+        </dialog>
         <dialog id="item-dialog">
           <form id="item-dialog-form">
             <h2 id="item-dialog-title">Notebook</h2>
@@ -252,7 +282,7 @@
               <input id="wysiwyg-warning-setting" type="checkbox" />
               Warn when rich-text editing may change Markdown
             </label>
-            <p>Rich-text edits may change formatting or unsupported content even when the warning is disabled.</p>
+            <p>Editing or saving in rich-text mode may change formatting or unsupported content even when the warning is disabled.</p>
             <label>Keep note history for (days; 0 disables cleanup)
               <input id="history-retention" type="number" min="0" max="36500" step="1" required />
             </label>

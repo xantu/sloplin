@@ -398,6 +398,17 @@ const attachmentsDialog = byId<HTMLDialogElement>('attachments-dialog');
 const unusedAttachments = byId<HTMLElement>('unused-attachments');
 const attachmentsDelete = byId<HTMLButtonElement>('attachments-delete');
 const notesList = byId<HTMLElement>('notes-list');
+const selectNotesButton = byId<HTMLButtonElement>('select-notes-button');
+const selectionToolbar = byId<HTMLElement>('selection-toolbar');
+const selectionCount = byId<HTMLElement>('selection-count');
+const contextMenu = byId<HTMLElement>('note-context-menu');
+const batchMoveDialog = byId<HTMLDialogElement>('batch-move-dialog');
+const batchMoveForm = byId<HTMLFormElement>('batch-move-form');
+const batchMoveParent = byId<HTMLSelectElement>('batch-move-parent');
+const batchTagsDialog = byId<HTMLDialogElement>('batch-tags-dialog');
+const batchTagsForm = byId<HTMLFormElement>('batch-tags-form');
+const batchTagsAction = byId<HTMLSelectElement>('batch-tags-action');
+const batchTagOptions = byId<HTMLElement>('batch-tag-options');
 const notesCount = byId<HTMLElement>('notes-count');
 const notesHeading = byId<HTMLElement>('notes-heading');
 const allNotesButton = byId<HTMLButtonElement>('all-notes-button');
@@ -493,6 +504,12 @@ let deletedNotebooks: Notebook[] = [];
 let selectedNotebookId: string | null = null;
 let selectedName: string | null = null;
 let selectedNote: ParsedNote | null = null;
+const selectedNames = new Set<string>();
+let selectionAnchor: string | null = null;
+let selectionMode = false;
+let contextReturnName: string | null = null;
+let noteSnapshots = new Map<string, string>();
+let batchTargets: { note: ListedNote; snapshot: string; tagSnapshot: string }[] = [];
 let creatingNote = false;
 let editorMode: 'markdown' | 'wysiwyg' = 'markdown';
 let wysiwygEditor: WysiwygMarkdownEditor | null = null;
@@ -638,6 +655,12 @@ function setBusy(value: boolean): void {
   manageTagCreate.disabled = value || !writesAllowed;
   manageTagDelete.disabled = value || !writesAllowed || !manageTagSelect.value;
   manageTagRename.disabled = value || !writesAllowed || !manageTagSelect.value;
+  selectNotesButton.disabled = value;
+  byId<HTMLButtonElement>('clear-selection-button').disabled = value;
+  for (const control of notesList.querySelectorAll<HTMLButtonElement | HTMLInputElement>('.note-row, .note-list-entry > input')) {
+    control.disabled = value;
+  }
+  updateSelectionControls();
   updateNoteNavigation();
   connectButton.textContent = value ? 'Connecting…' : 'Connect';
 }
@@ -754,6 +777,86 @@ function renderNotebooks(): void {
   setBusy(busy);
 }
 
+function updateSelectionControls(): void {
+  const selected = notes.filter(note => selectedNames.has(note.name));
+  selectionToolbar.hidden = selected.length <= 1;
+  selectionCount.textContent = `${selected.length} note${selected.length === 1 ? '' : 's'} selected`;
+  selectNotesButton.setAttribute('aria-pressed', String(selectionMode));
+  selectNotesButton.textContent = selectionMode ? 'Done' : 'Select';
+  for (const container of [selectionToolbar, contextMenu]) {
+    for (const button of container.querySelectorAll<HTMLButtonElement>('[data-note-action]')) {
+      const action = button.dataset.noteAction;
+      button.hidden = showingTrash ? action !== 'restore' : action === 'restore';
+      button.disabled = busy || !writesAllowed || !selected.length || selected.some(note => Boolean(note.jop_encryption_applied));
+    }
+  }
+}
+
+function focusNoteSelection(name: string, checkbox = false): void {
+  const entry = notesList.querySelector<HTMLElement>(`.note-row[data-name="${CSS.escape(name)}"]`)?.parentElement;
+  entry?.querySelector<HTMLElement>(checkbox ? 'input' : 'button')?.focus();
+}
+
+function toggleNoteSelection(name: string, checkbox = false): void {
+  if (busy) return;
+  if (selectedNames.has(name)) selectedNames.delete(name);
+  else selectedNames.add(name);
+  selectionAnchor = name;
+  renderNotes();
+  focusNoteSelection(name, checkbox);
+}
+
+function selectNoteRange(name: string): void {
+  const current = visibleNotes();
+  const start = current.findIndex(note => note.name === selectionAnchor);
+  const end = current.findIndex(note => note.name === name);
+  if (end < 0) return;
+  if (start < 0) {
+    selectedNames.clear();
+    selectedNames.add(name);
+    selectionAnchor = name;
+  } else {
+    selectedNames.clear();
+    for (const note of current.slice(Math.min(start, end), Math.max(start, end) + 1)) selectedNames.add(note.name);
+  }
+  renderNotes();
+  focusNoteSelection(name);
+}
+
+function showNoteContextMenu(x: number, y: number): void {
+  updateSelectionControls();
+  contextMenu.hidden = false;
+  contextMenu.style.left = '0px';
+  contextMenu.style.top = '0px';
+  const bounds = contextMenu.getBoundingClientRect();
+  contextMenu.style.left = `${Math.max(0, Math.min(x, window.innerWidth - bounds.width))}px`;
+  contextMenu.style.top = `${Math.max(0, Math.min(y, window.innerHeight - bounds.height))}px`;
+  contextMenu.querySelector<HTMLButtonElement>('button:not([hidden]):not(:disabled)')?.focus();
+}
+
+selectNotesButton.addEventListener('click', () => {
+  if (busy) return;
+  selectionMode = !selectionMode;
+  renderNotes();
+});
+byId<HTMLButtonElement>('clear-selection-button').addEventListener('click', () => {
+  if (busy) return;
+  selectedNames.clear();
+  selectionAnchor = null;
+  contextMenu.hidden = true;
+  renderNotes();
+});
+document.addEventListener('click', event => {
+  if (!contextMenu.contains(event.target as Node)) contextMenu.hidden = true;
+});
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && !contextMenu.hidden) {
+    event.preventDefault();
+    contextMenu.hidden = true;
+    if (contextReturnName) focusNoteSelection(contextReturnName);
+  }
+});
+
 function renderNotes(): void {
   const query = parseSearch(noteSearch.value);
   const error = query.error;
@@ -762,6 +865,10 @@ function renderNotes(): void {
   searchHint.classList.toggle('is-error', Boolean(error));
   noteSearch.setAttribute('aria-invalid', String(Boolean(error)));
   const currentNotes = visibleNotes();
+  const visibleNames = new Set(currentNotes.map(note => note.name));
+  for (const name of selectedNames) if (!visibleNames.has(name)) selectedNames.delete(name);
+  if (selectionAnchor && !visibleNames.has(selectionAnchor)) selectionAnchor = null;
+  updateSelectionControls();
   const currentNotebooks = showingTrash ? deletedNotebooks.filter(notebook =>
     matchesSearch(query, { title: notebook.title, body: '' })) : [];
   updateNoteNavigation(currentNotes);
@@ -799,10 +906,14 @@ function renderNotes(): void {
   }
 
   for (const note of currentNotes) {
+    const entry = document.createElement('div');
+    entry.className = 'note-list-entry';
     const button = document.createElement('button');
     button.type = 'button';
-    button.className = `note-row${note.name === selectedName ? ' is-active' : ''}`;
+    button.className = `note-row${selectedNames.has(note.name) ? ' is-active' : ''}`;
+    button.disabled = busy;
     button.dataset.name = note.name;
+    button.setAttribute('aria-pressed', String(selectedNames.has(note.name)));
 
     const title = document.createElement('span');
     title.className = 'note-row-title';
@@ -817,8 +928,52 @@ function renderNotes(): void {
         note.due ? `Due ${new Date(note.due).toLocaleString()}` : '',
         note.updated ? new Date(note.updated).toLocaleString() : ''].filter(Boolean).join(' · ');
     button.append(title, meta);
-    button.addEventListener('click', () => void selectNote(note.name));
-    notesList.append(button);
+    if (selectionMode) {
+      const checkbox = document.createElement('input');
+      checkbox.type = 'checkbox';
+      checkbox.checked = selectedNames.has(note.name);
+      checkbox.disabled = busy;
+      checkbox.setAttribute('aria-label', `Select ${note.title || note.name}`);
+      checkbox.addEventListener('change', () => toggleNoteSelection(note.name, true));
+      entry.append(checkbox);
+    }
+    button.addEventListener('click', event => {
+      if (busy) return;
+      if (event.shiftKey || event.ctrlKey || event.metaKey || selectionMode) {
+        if (event.shiftKey) selectNoteRange(note.name);
+        else toggleNoteSelection(note.name);
+      } else {
+        void selectNote(note.name);
+      }
+    });
+    button.addEventListener('contextmenu', event => {
+      event.preventDefault();
+      if (busy) return;
+      contextReturnName = note.name;
+      if (!selectedNames.has(note.name)) {
+        selectedNames.clear();
+        selectedNames.add(note.name);
+        selectionAnchor = note.name;
+        renderNotes();
+      }
+      showNoteContextMenu(event.clientX, event.clientY);
+    });
+    button.addEventListener('keydown', event => {
+      if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
+      event.preventDefault();
+      if (busy) return;
+      const bounds = button.getBoundingClientRect();
+      contextReturnName = note.name;
+      if (!selectedNames.has(note.name)) {
+        selectedNames.clear();
+        selectedNames.add(note.name);
+        selectionAnchor = note.name;
+        renderNotes();
+      }
+      showNoteContextMenu(bounds.left, bounds.bottom);
+    });
+    entry.append(button);
+    notesList.append(entry);
   }
 }
 
@@ -993,7 +1148,7 @@ async function switchEditorMode(mode: 'markdown' | 'wysiwyg'): Promise<void> {
       });
       wysiwygInitialMarkdown = editor.getMarkdown();
       if (showWysiwygWarning && richTextMayChangeMarkdown(wysiwygSourceMarkdown, wysiwygInitialMarkdown) &&
-          !window.confirm('WYSIWYG may change Markdown formatting or unsupported content when edited. Continue? Cancel keeps the original Markdown.')) {
+          !window.confirm('WYSIWYG may change Markdown formatting or unsupported content when edited or saved. Continue? Cancel keeps the original Markdown.')) {
         await switchEditorMode('markdown');
         setBusy(busy);
         return;
@@ -1058,6 +1213,9 @@ async function selectNote(name: string): Promise<void> {
     await switchEditorMode('markdown');
     selectedNote = parseNote(serialized);
     selectedName = name;
+    selectedNames.clear();
+    selectedNames.add(name);
+    selectionAnchor = name;
     creatingNote = false;
     autosaveBlocked = false;
     autosaveSuppressed = false;
@@ -1084,6 +1242,8 @@ async function startNewNote(todo = false): Promise<void> {
   try {
     await switchEditorMode('markdown');
     selectedName = null;
+    selectedNames.clear();
+    selectionAnchor = null;
     selectedNote = null;
     creatingNote = true;
     autosaveBlocked = false;
@@ -1112,6 +1272,7 @@ async function startNewNote(todo = false): Promise<void> {
 async function refreshItems(): Promise<void> {
   if (!api) return;
   const items = await api.listItems();
+  noteSnapshots = new Map(items.rawItems.map(item => [item.name, item.serialized]));
   notes = items.notes;
   notebooks = items.notebooks;
   deletedNotebooks = items.deletedNotebooks;
@@ -1272,9 +1433,11 @@ async function saveCurrentNote(automatic: boolean): Promise<void> {
     return;
   }
 
-  const body = editorMarkdown();
   const richTextSnapshot = editorMode === 'wysiwyg' && wysiwygEditor ? wysiwygEditor.getMarkdown() : '';
-  const changed = hasUnsavedChanges();
+  const body = !automatic && editorMode === 'wysiwyg' &&
+    richTextMayChangeMarkdown(wysiwygSourceMarkdown, wysiwygInitialMarkdown)
+    ? richTextSnapshot : editorMarkdown();
+  const changed = hasUnsavedChanges() || Boolean(selectedNote && body !== selectedNote.body);
   const pendingTodo = currentTodo();
   if (!Number.isFinite(pendingTodo.due)) {
     showStatus('Enter a valid due date.', true);
@@ -1304,9 +1467,15 @@ async function saveCurrentNote(automatic: boolean): Promise<void> {
       lastSnapshotAt.set(selectedNote.id, Date.now());
     }
     await api.saveNote(name, serialized);
+    if (!selectedName) {
+      selectedNames.clear();
+      selectedNames.add(name);
+      selectionAnchor = name;
+    }
     selectedName = name;
     creatingNote = false;
     selectedNote = parseNote(serialized);
+    noteSnapshots.set(name, serialized);
     if (noteTitle.value === titleInput) noteTitle.value = title;
     autosaveBlocked = false;
     autosaveSuppressed = false;
@@ -1414,6 +1583,11 @@ disconnectButton.addEventListener('click', async () => {
   api = null;
   writesAllowed = false;
   notes = [];
+  noteSnapshots.clear();
+  selectedNames.clear();
+  selectionAnchor = null;
+  selectionMode = false;
+  contextMenu.hidden = true;
   notebooks = [];
   deletedNotebooks = [];
   tags = [];
@@ -2108,6 +2282,174 @@ manageTagsForm.addEventListener('submit', event => {
 
 function tagSignature(links: NoteTag[], noteId: string): string {
   return links.filter(link => link.noteId === noteId).map(link => `${link.name}:${link.tagId}`).sort().join('|');
+}
+
+function startSelectedAction(action: string): void {
+  if (busy || !api || !writesAllowed) return;
+  const selected = notes.filter(note => selectedNames.has(note.name));
+  if (!selected.length || selected.some(note => note.jop_encryption_applied || note.deleted !== showingTrash)) return;
+  if (selectedName && selectedNames.has(selectedName) && hasUnsavedChanges()) {
+    showStatus('Save the open note before changing the selected notes.', true);
+    return;
+  }
+  const targets: typeof batchTargets = [];
+  for (const note of selected) {
+    const snapshot = noteSnapshots.get(note.name);
+    if (snapshot === undefined) {
+      showStatus('A selected note is missing its server snapshot. Refresh and try again.', true);
+      return;
+    }
+    targets.push({ note, snapshot, tagSnapshot: tagSignature(noteTags, note.jop_id) });
+  }
+  batchTargets = targets;
+  contextMenu.hidden = true;
+  if (action === 'move' && !showingTrash) {
+    const placeholder = new Option('Select a notebook', '');
+    placeholder.disabled = true;
+    batchMoveParent.replaceChildren(placeholder, new Option('No notebook', rootNotebookId));
+    for (const notebook of notebooks) {
+      if (!notebook.encrypted) batchMoveParent.add(new Option(notebook.title, notebook.id));
+    }
+    batchMoveParent.value = '';
+    batchMoveDialog.showModal();
+  } else if (action === 'tags' && !showingTrash) {
+    batchTagOptions.replaceChildren();
+    for (const tag of tags) {
+      if (tag.encrypted) continue;
+      const label = document.createElement('label');
+      const input = document.createElement('input');
+      input.type = 'checkbox';
+      input.value = tag.id;
+      label.append(input, document.createTextNode(tag.title));
+      batchTagOptions.append(label);
+    }
+    if (!batchTagOptions.children.length) {
+      showStatus('Create a tag using Manage tags before assigning it to notes.', true);
+      return;
+    }
+    batchTagsAction.value = 'add';
+    batchTagsDialog.showModal();
+  } else if (action === 'trash' && !showingTrash) {
+    if (window.confirm(`Move ${selected.length} selected note${selected.length === 1 ? '' : 's'} to Trash?`)) {
+      void changeSelectedNotes('trash');
+    }
+  } else if (action === 'restore' && showingTrash) {
+    void changeSelectedNotes('restore');
+  }
+}
+
+for (const container of [selectionToolbar, contextMenu]) {
+  container.addEventListener('click', event => {
+    if (!(event.target instanceof Element)) return;
+    const button = event.target.closest<HTMLButtonElement>('[data-note-action]');
+    if (button && !button.disabled) startSelectedAction(button.dataset.noteAction ?? '');
+  });
+}
+byId<HTMLButtonElement>('batch-move-cancel').addEventListener('click', () => batchMoveDialog.close());
+byId<HTMLButtonElement>('batch-tags-cancel').addEventListener('click', () => batchTagsDialog.close());
+for (const dialog of [batchMoveDialog, batchTagsDialog]) {
+  dialog.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
+}
+batchMoveForm.addEventListener('submit', event => {
+  event.preventDefault();
+  if (!busy) void changeSelectedNotes('move', batchMoveParent.value);
+});
+batchTagsForm.addEventListener('submit', event => {
+  event.preventDefault();
+  const ids = Array.from(batchTagOptions.querySelectorAll<HTMLInputElement>('input:checked'), input => input.value);
+  if (!ids.length) {
+    showStatus('Select at least one tag.', true);
+    return;
+  }
+  if (!busy) void changeSelectedNotes(batchTagsAction.value === 'remove' ? 'remove-tags' : 'add-tags', '', ids);
+});
+
+async function changeSelectedNotes(action: 'move' | 'trash' | 'restore' | 'add-tags' | 'remove-tags', parentId = '', tagIds: string[] = []): Promise<void> {
+  const client = api;
+  if (!client || busy || !batchTargets.length) return;
+  if (selectedName && batchTargets.some(target => target.note.name === selectedName) && hasUnsavedChanges()) {
+    showStatus('Save the open note before changing the selected notes.', true);
+    return;
+  }
+  const targets = batchTargets;
+  const succeeded: string[] = [];
+  const failed: string[] = [];
+  let tagState: Library | null = null;
+  setBusy(true);
+  batchMoveForm.inert = true;
+  batchTagsForm.inert = true;
+  try {
+    for (const target of targets) {
+      const label = `${target.note.title || 'Untitled note'} (${target.note.jop_id})`;
+      try {
+        await assertWritable();
+        const serialized = await client.getNote(target.note.name);
+        if (serialized !== target.snapshot) throw new Error('Note changed on the server; refresh and try again.');
+        const note = parseNote(serialized);
+        if (noteUnavailable(note) || note.deleted !== (action === 'restore')) throw new Error('Note is no longer available for this action.');
+        if (action === 'add-tags' || action === 'remove-tags') {
+          const current = tagState ??= await client.listItems();
+          if (tagSignature(current.noteTags, note.id) !== target.tagSnapshot) {
+            throw new Error('Tags changed on the server; refresh and try again.');
+          }
+          if (tagIds.some(id => !current.tags.some(tag => tag.id === id && !tag.encrypted))) {
+            throw new Error('A selected tag is no longer available.');
+          }
+          if (action === 'remove-tags' && current.noteTags.some(link =>
+            link.noteId === note.id && tagIds.includes(link.tagId) && link.encrypted)) {
+            throw new Error('Encrypted tag relationships cannot be changed.');
+          }
+          for (const id of tagIds) {
+            const links = current.noteTags.filter(link => link.noteId === note.id && link.tagId === id);
+            if (action === 'add-tags' && !links.length) {
+              const linkId = newId();
+              await client.saveNote(`${linkId}.md`, createMetadataItem(linkId, 6, { note_id: note.id, tag_id: id }));
+            } else if (action === 'remove-tags') {
+              for (const link of links) await client.deleteItem(link.name);
+            }
+          }
+        } else {
+          if (action === 'move' && parentId !== rootNotebookId &&
+              !notebooks.some(notebook => notebook.id === parentId && !notebook.encrypted)) {
+            throw new Error('Destination notebook is no longer available.');
+          }
+          if (action === 'restore' && note.parentId !== rootNotebookId && !notebooks.some(item => item.id === note.parentId)) {
+            throw new Error('The original notebook is unavailable. Restore it first.');
+          }
+          const metadata = action === 'move'
+            ? updateMetadata(note.metadata, 'parent_id', parentId)
+            : setMetadata(note.metadata, 'deleted_time', action === 'trash' ? String(Date.now()) : '0');
+          const updated = serializeEditedNote({ ...note, metadata }, note.title, note.body);
+          await client.saveNote(target.note.name, updated);
+          noteSnapshots.set(target.note.name, updated);
+          if (target.note.name === selectedName) {
+            if (action === 'move') selectedNote = parseNote(updated);
+            else await showEmptyEditor();
+          }
+        }
+        succeeded.push(label);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        failed.push(`${label}: ${message}${action.endsWith('tags') ? ' Some tag changes may have been applied.' : ''}`);
+      }
+    }
+    batchMoveDialog.close();
+    batchTagsDialog.close();
+    try {
+      await refreshItems();
+    } catch (error) {
+      failed.push(`Refresh failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    const message = `${succeeded.length} succeeded${succeeded.length ? ` (${succeeded.join(', ')})` : ''}.` +
+      (failed.length ? ` ${failed.length} failed: ${failed.join('; ')}` : '');
+    showStatus(message, failed.length > 0);
+    if (failed.length) window.clearTimeout(statusTimer);
+  } finally {
+    batchMoveForm.inert = false;
+    batchTagsForm.inert = false;
+    setBusy(false);
+    if (hasUnsavedChanges()) updateEditorStatus();
+  }
 }
 
 tagsButton.addEventListener('click', () => {

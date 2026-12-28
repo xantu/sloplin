@@ -136,6 +136,17 @@ h2 { font-size: 16px; margin: 0; }
 .note-filters select { min-width: 0; }
 .note-navigation { display: flex; gap: 6px; padding: 6px 8px; border-bottom: 1px solid var(--line); }
 .note-navigation button { flex: 1; min-width: 0; }
+.selection-toolbar { display: flex; flex: 0 0 auto; flex-wrap: wrap; align-items: center; gap: 4px; padding: 6px 8px; border-top: 1px solid var(--line); }
+.selection-toolbar span { width: 100%; }
+.note-list-entry { display: flex; align-items: center; }
+.note-list-entry > input { flex: 0 0 auto; margin: 0 8px; }
+.note-list-entry .note-row { min-width: 0; }
+.note-context-menu { position: fixed; z-index: 5; min-width: 150px; padding: 4px; background: var(--surface); border: 1px solid var(--input-border); box-shadow: 0 2px 6px #0002; }
+.note-context-menu button { display: block; width: 100%; text-align: left; border: 0; background: transparent; }
+#batch-move-form, #batch-tags-form { display: grid; gap: 12px; }
+#batch-move-form > label, #batch-tags-form > label { display: grid; gap: 5px; }
+#batch-tag-options { display: grid; gap: 6px; max-height: 40vh; overflow: auto; }
+#batch-tag-options label { display: flex; align-items: center; gap: 6px; }
 .notes-list { flex: 1; min-height: 0; overflow: auto; }
 .note-row { flex-direction: column; gap: 4px; padding: 10px; border-bottom: 1px solid var(--subtle-line); }
 .trashed-notebook { padding: 10px; border-bottom: 1px solid var(--subtle-line); overflow-wrap: anywhere; }
@@ -216,7 +227,7 @@ h2 { font-size: 16px; margin: 0; }
 .wysiwyg-editor .ProseMirror td { padding: 5px 8px; border: 1px solid var(--border); }
 .editor-mode-warning { display: none; }
 .encryption-warning { margin: 8px; }
-.status-message { position: fixed; right: 12px; bottom: 12px; z-index: 3; max-width: min(480px, calc(100vw - 24px)); padding: 10px; border: 1px solid var(--input-border); border-radius: 3px; background: var(--surface); }
+.status-message { position: fixed; right: 12px; bottom: 12px; z-index: 3; max-width: min(480px, calc(100vw - 24px)); max-height: 50vh; overflow: auto; overflow-wrap: anywhere; padding: 10px; border: 1px solid var(--input-border); border-radius: 3px; background: var(--surface); }
 .status-message.is-error { border-color: #b33; color: var(--error); }
 .read-only-warning { position: fixed; bottom: 0; left: 0; z-index: 2; padding: 6px 10px; background: var(--warning-bar); border: 1px solid #d6b15b; font-size: 12px; }
 dialog { width: min(420px, calc(100vw - 32px)); border: 1px solid #888; border-radius: 4px; padding: 20px; color: var(--ink); background: var(--surface); }
