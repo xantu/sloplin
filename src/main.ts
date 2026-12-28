@@ -84,6 +84,7 @@ function listedNote(name: string, item: ParsedNote): ListedNote {
 
 const apiMinVersion = '2.6.0';
 const rootNotebookId = '000000000000000000000000000000F1';
+const locationKeyPrefix = 'sloplin:last-location:';
 
 class JoplinApi {
   public constructor(private readonly baseUrl: string, private session: Session | null = null) {}
@@ -124,6 +125,11 @@ class JoplinApi {
   public settingsKey(): string {
     if (!this.session) throw new Error('Not connected to Joplin Server.');
     return `joplin-web:history-retention:${JSON.stringify([this.baseUrl, this.session.user_id])}`;
+  }
+
+  public locationKey(): string {
+    if (!this.session) throw new Error('Not connected to Joplin Server.');
+    return `${locationKeyPrefix}${JSON.stringify([this.baseUrl, this.session.user_id])}`;
   }
 
   public async listItems(): Promise<Library> {
@@ -390,6 +396,7 @@ const settingsButton = byId<HTMLButtonElement>('settings-button');
 const settingsDialog = byId<HTMLDialogElement>('settings-dialog');
 const settingsForm = byId<HTMLFormElement>('settings-form');
 const themePreferenceInput = byId<HTMLSelectElement>('theme-preference');
+const reopenPreferenceInput = byId<HTMLSelectElement>('reopen-preference');
 const wysiwygWarningSetting = byId<HTMLInputElement>('wysiwyg-warning-setting');
 const historyRetention = byId<HTMLInputElement>('history-retention');
 const historyCleanup = byId<HTMLButtonElement>('history-cleanup');
@@ -531,9 +538,23 @@ const lastSnapshotAt = new Map<string, number>();
 const sessionStorageKey = 'sloplin:session';
 const themeStorageKey = 'sloplin:theme';
 const wysiwygWarningStorageKey = 'sloplin:wysiwyg-warning';
+const reopenPreferenceStorageKey = 'sloplin:reopen-preference';
 type ThemePreference = 'auto' | 'light' | 'dark';
+type ReopenPreference = 'none' | 'notebook' | 'note';
+type LastLocation = {
+  notebookId: string | null;
+  notebookTrash: boolean;
+  noteName: string | null;
+  noteNotebookId: string | null;
+};
 let themePreference: ThemePreference = 'auto';
 let showWysiwygWarning = true;
+let reopenPreference: ReopenPreference = 'none';
+let lastLocation: LastLocation = emptyLastLocation();
+
+function emptyLastLocation(): LastLocation {
+  return { notebookId: null, notebookTrash: false, noteName: null, noteNotebookId: null };
+}
 
 function scheduleAutosave(): void {
   window.clearTimeout(autosaveTimer);
@@ -615,6 +636,18 @@ try {
   }
 } catch (error) {
   showStatus(`Could not load rich-text warning setting: ${error instanceof Error ? error.message : String(error)}`, true);
+}
+
+try {
+  const storedReopen = localStorage.getItem(reopenPreferenceStorageKey);
+  if (storedReopen !== null) {
+    if (storedReopen !== 'none' && storedReopen !== 'notebook' && storedReopen !== 'note') {
+      throw new Error('Invalid saved reopen setting.');
+    }
+    reopenPreference = storedReopen;
+  }
+} catch (error) {
+  showStatus(`Could not load reopen setting: ${error instanceof Error ? error.message : String(error)}`, true);
 }
 
 function setBusy(value: boolean): void {
@@ -710,6 +743,44 @@ function visibleNotes(): ListedNote[] {
   });
 }
 
+function writeLastLocation(preference: ReopenPreference): void {
+  if (!api) throw new Error('Not connected to Joplin Server.');
+  if (preference === 'none') {
+    const keys: string[] = [];
+    for (let index = 0; index < localStorage.length; index++) {
+      const key = localStorage.key(index);
+      if (key?.startsWith(locationKeyPrefix)) keys.push(key);
+    }
+    for (const key of keys) localStorage.removeItem(key);
+  } else {
+    const stored = preference === 'notebook'
+      ? { ...lastLocation, noteName: null, noteNotebookId: null }
+      : lastLocation;
+    localStorage.setItem(api.locationKey(), JSON.stringify(stored));
+  }
+}
+
+function rememberNotebook(): void {
+  lastLocation.notebookId = selectedNotebookId;
+  lastLocation.notebookTrash = showingTrash;
+  persistLastLocation();
+}
+
+function rememberNote(): void {
+  lastLocation.noteName = selectedName;
+  lastLocation.noteNotebookId = selectedNotebookId;
+  persistLastLocation();
+}
+
+function persistLastLocation(): void {
+  if (!api || reopenPreference === 'none') return;
+  try {
+    writeLastLocation(reopenPreference);
+  } catch (error) {
+    showStatus(`Could not remember the current location: ${error instanceof Error ? error.message : String(error)}`, true);
+  }
+}
+
 function renderNotebooks(): void {
   notebooksList.replaceChildren();
   allNotesButton.classList.toggle('is-active', selectedNotebookId === null && !showingTrash);
@@ -747,6 +818,7 @@ function renderNotebooks(): void {
       if (busy) return;
       showingTrash = false;
       selectedNotebookId = notebook.id;
+      rememberNotebook();
       notesHeading.textContent = notebook.title || 'Notebook';
       renderNotebooks();
       renderNotes();
@@ -1202,10 +1274,11 @@ async function useWysiwygByDefault(): Promise<void> {
   }
 }
 
-async function selectNote(name: string): Promise<void> {
-  if (!api || busy) return;
+async function selectNote(name: string, restoring = false): Promise<void> {
+  if (!api || (busy && !restoring)) return;
   if (!confirmDiscard()) return;
-  setBusy(true);
+  const wasBusy = busy;
+  if (!wasBusy) setBusy(true);
   editorStatus.textContent = 'Loading note…';
 
   try {
@@ -1213,6 +1286,7 @@ async function selectNote(name: string): Promise<void> {
     await switchEditorMode('markdown');
     selectedNote = parseNote(serialized);
     selectedName = name;
+    rememberNote();
     selectedNames.clear();
     selectedNames.add(name);
     selectionAnchor = name;
@@ -1232,7 +1306,7 @@ async function selectNote(name: string): Promise<void> {
     editorStatus.textContent = 'Could not load note';
     showStatus(error instanceof Error ? error.message : 'Could not load note.', true);
   } finally {
-    setBusy(false);
+    if (!wasBusy) setBusy(false);
   }
 }
 
@@ -1250,6 +1324,7 @@ async function startNewNote(todo = false): Promise<void> {
     autosaveSuppressed = false;
     newNoteParentId = selectedNotebookId ?? rootNotebookId;
     showingTrash = false;
+    rememberNotebook();
     noteTitle.value = '';
     noteBody.value = '';
     loadNoteProperties();
@@ -1322,6 +1397,48 @@ function showConnected(): void {
   scheduleHistoryCleanup(30000);
 }
 
+async function restoreLastLocation(): Promise<void> {
+  lastLocation = emptyLastLocation();
+  if (!api || reopenPreference === 'none') return;
+  try {
+    const stored = localStorage.getItem(api.locationKey());
+    if (!stored) return;
+    const value: unknown = JSON.parse(stored);
+    if (!value || typeof value !== 'object' ||
+        !('notebookId' in value) || (value.notebookId !== null && typeof value.notebookId !== 'string') ||
+        !('notebookTrash' in value) || typeof value.notebookTrash !== 'boolean' ||
+        !('noteName' in value) || (value.noteName !== null && typeof value.noteName !== 'string') ||
+        !('noteNotebookId' in value) || (value.noteNotebookId !== null && typeof value.noteNotebookId !== 'string')) {
+      throw new Error('Invalid saved location.');
+    }
+    lastLocation = {
+      notebookId: value.notebookId, notebookTrash: value.notebookTrash,
+      noteName: value.noteName, noteNotebookId: value.noteNotebookId,
+    };
+    const note = reopenPreference === 'note' && lastLocation.noteName
+      ? notes.find(item => item.name === lastLocation.noteName) : undefined;
+    const notebookId = note ? lastLocation.noteNotebookId : lastLocation.notebookId;
+    showingTrash = note ? note.deleted : lastLocation.notebookTrash;
+    selectedNotebookId = showingTrash ? null : notebookId;
+    if (selectedNotebookId && !notebooks.some(notebook => notebook.id === selectedNotebookId)) {
+      selectedNotebookId = null;
+    }
+    if (note && !showingTrash && selectedNotebookId && note.parent_id !== selectedNotebookId) {
+      selectedNotebookId = notebooks.some(notebook => notebook.id === note.parent_id) ? note.parent_id : null;
+    }
+    renderNotebooks();
+    renderNotes();
+    if (note) await selectNote(note.name, true);
+    else if (reopenPreference === 'note' && lastLocation.noteName) {
+      showStatus('The previously selected note is no longer available.', true);
+    } else if (notebookId && !selectedNotebookId && !showingTrash) {
+      showStatus('The previously selected notebook is no longer available.', true);
+    }
+  } catch (error) {
+    showStatus(`Could not restore the last location: ${error instanceof Error ? error.message : String(error)}`, true);
+  }
+}
+
 async function restoreSession(): Promise<void> {
   try {
     const stored = localStorage.getItem(sessionStorageKey);
@@ -1342,6 +1459,7 @@ async function restoreSession(): Promise<void> {
     api = new JoplinApi(url, { id: saved.session.id, user_id: saved.session.user_id });
     await finishConnection();
     showConnected();
+    await restoreLastLocation();
   } catch (error) {
     api?.clearSession();
     api = null;
@@ -1406,6 +1524,7 @@ connectForm.addEventListener('submit', async event => {
       throw new Error(`Could not save the session in this browser: ${error instanceof Error ? error.message : String(error)}`);
     }
     showConnected();
+    await restoreLastLocation();
   } catch (error) {
     api?.clearSession();
     api = null;
@@ -1467,7 +1586,8 @@ async function saveCurrentNote(automatic: boolean): Promise<void> {
       lastSnapshotAt.set(selectedNote.id, Date.now());
     }
     await api.saveNote(name, serialized);
-    if (!selectedName) {
+    const wasNew = !selectedName;
+    if (wasNew) {
       selectedNames.clear();
       selectedNames.add(name);
       selectionAnchor = name;
@@ -1475,6 +1595,7 @@ async function saveCurrentNote(automatic: boolean): Promise<void> {
     selectedName = name;
     creatingNote = false;
     selectedNote = parseNote(serialized);
+    if (wasNew) rememberNote();
     noteSnapshots.set(name, serialized);
     if (noteTitle.value === titleInput) noteTitle.value = title;
     autosaveBlocked = false;
@@ -1513,6 +1634,7 @@ allNotesButton.addEventListener('click', () => {
   if (busy) return;
   showingTrash = false;
   selectedNotebookId = null;
+  rememberNotebook();
   renderNotebooks();
   renderNotes();
   showMobilePane('notes');
@@ -1610,6 +1732,7 @@ disconnectButton.addEventListener('click', async () => {
   selectedNote = null;
   creatingNote = false;
   showingTrash = false;
+  lastLocation = emptyLastLocation();
   noteTitle.value = '';
   noteBody.value = '';
   byId<HTMLInputElement>('password').value = '';
@@ -1757,6 +1880,7 @@ settingsButton.addEventListener('click', () => {
   if (busy) return;
   historyRetention.value = String(historyRetentionDays);
   themePreferenceInput.value = themePreference;
+  reopenPreferenceInput.value = reopenPreference;
   wysiwygWarningSetting.checked = showWysiwygWarning;
   settingsDialog.showModal();
 });
@@ -1766,8 +1890,13 @@ settingsForm.addEventListener('submit', event => {
   if (!api || busy) return;
   const days = Number(historyRetention.value);
   const theme = themePreferenceInput.value;
+  const reopen = reopenPreferenceInput.value;
   if (theme !== 'auto' && theme !== 'light' && theme !== 'dark') {
     showStatus('Select a valid appearance.', true);
+    return;
+  }
+  if (reopen !== 'none' && reopen !== 'notebook' && reopen !== 'note') {
+    showStatus('Select a valid reopen option.', true);
     return;
   }
   if (!Number.isInteger(days) || days < 0 || days > 36500) {
@@ -1780,8 +1909,11 @@ settingsForm.addEventListener('submit', event => {
     localStorage.setItem(api.settingsKey(), String(days));
     localStorage.setItem(themeStorageKey, theme);
     localStorage.setItem(wysiwygWarningStorageKey, String(wysiwygWarningSetting.checked));
+    writeLastLocation(reopen);
+    localStorage.setItem(reopenPreferenceStorageKey, reopen);
     historyRetentionDays = days;
     themePreference = theme;
+    reopenPreference = reopen;
     showWysiwygWarning = wysiwygWarningSetting.checked;
     applyTheme();
     settingsDialog.close();
@@ -1939,6 +2071,7 @@ itemDialogForm.addEventListener('submit', event => {
         await api.saveNote(`${id}.md`, `${title}\n\n\n\nid: ${id}\nparent_id: ${parentId}\ncreated_time: ${now}\nupdated_time: ${now}\nuser_created_time: ${now}\nuser_updated_time: ${now}\nencryption_applied: 0\nencryption_cipher_text:\nis_shared: 0\nshare_id:\ndeleted_time: 0\ntype_: 2`);
         selectedNotebookId = id;
         showingTrash = false;
+        rememberNotebook();
       }
       itemDialog.close();
       await refreshItems();
@@ -1969,6 +2102,7 @@ deleteNotebookButton.addEventListener('click', () => {
     const metadata = setMetadata(original.metadata, 'deleted_time', String(Date.now()));
     await api.saveNote(notebook.name, serializeEditedNote({ ...original, metadata }, original.title, original.body));
     selectedNotebookId = null;
+    rememberNotebook();
     await refreshItems();
     showStatus('Notebook deleted.');
   });
@@ -2059,6 +2193,7 @@ trashButton.addEventListener('click', () => {
   if (busy) return;
   showingTrash = true;
   selectedNotebookId = null;
+  rememberNotebook();
   renderNotebooks();
   renderNotes();
   showMobilePane('notes');

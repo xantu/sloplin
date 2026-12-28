@@ -196,6 +196,134 @@ test('restores a saved session across pages and clears it on disconnect', async 
   expect(server.loginCount).toBe(1);
 });
 
+test('does not remember a location by default', async ({ page, server }) => {
+  await connect(page, server);
+  await page.locator('#settings-button').click();
+  await expect(page.locator('#reopen-preference')).toHaveValue('none');
+  await page.locator('#settings-close').click();
+  await page.getByRole('treeitem', { name: 'Notebook' }).click();
+  await page.locator('#notes-list').getByRole('button', { name: /Example note/ }).click();
+  await expect(page.locator('#note-form')).toBeVisible();
+  expect(await page.evaluate(() => Object.keys(localStorage).some(key => key.startsWith('sloplin:last-location:')))).toBe(false);
+  await page.reload();
+  await expect(page.locator('#workspace')).toBeVisible();
+  await expect(page.locator('#notes-heading')).toHaveText('All notes');
+  await expect(page.locator('#editor-empty')).toBeVisible();
+});
+
+test('reopens the last notebook without opening a note', async ({ page, server }) => {
+  await connect(page, server);
+  await page.getByRole('treeitem', { name: 'Notebook' }).click();
+  await page.locator('#notes-list').getByRole('button', { name: /Example note/ }).click();
+  await page.locator('#settings-button').click();
+  await page.locator('#reopen-preference').selectOption('notebook');
+  await page.getByRole('button', { name: 'Save settings' }).click();
+  const saved = await page.evaluate(() => {
+    const key = Object.keys(localStorage).find(item => item.startsWith('sloplin:last-location:'));
+    return key ? JSON.parse(localStorage.getItem(key) ?? 'null') : null;
+  });
+  expect(saved.noteName).toBeNull();
+  await page.reload();
+  await expect(page.locator('#notes-heading')).toHaveText('Notebook');
+  await expect(page.locator('#editor-empty')).toBeVisible();
+  await page.locator('#all-notes-button').click();
+  await page.reload();
+  await expect(page.locator('#workspace')).toBeVisible();
+  await expect(page.locator('#notes-heading')).toHaveText('All notes');
+  await expect(page.locator('#editor-empty')).toBeVisible();
+});
+
+test('reopens the last note and handles a missing note and disabling the preference', async ({ page, server }) => {
+  await connect(page, server);
+  await page.getByRole('treeitem', { name: 'Notebook' }).click();
+  await page.locator('#notes-list').getByRole('button', { name: /Example note/ }).click();
+  await page.locator('#settings-button').click();
+  await page.locator('#reopen-preference').selectOption('note');
+  await page.getByRole('button', { name: 'Save settings' }).click();
+  await page.locator('#all-notes-button').click();
+  await page.reload();
+  await expect(page.locator('#note-title')).toHaveValue('Example note');
+  await expect(page.locator('#note-form')).toBeVisible();
+  await expect(page.locator('#notes-heading')).toHaveText('Notebook');
+  server.items.delete(`${noteId}.md`);
+  await page.reload();
+  await expect(page.locator('#status-message')).toContainText('previously selected note is no longer available');
+  await expect(page.locator('#editor-empty')).toBeVisible();
+  await page.locator('#settings-button').click();
+  await page.locator('#reopen-preference').selectOption('none');
+  await page.getByRole('button', { name: 'Save settings' }).click();
+  expect(await page.evaluate(() => Object.keys(localStorage).some(key => key.startsWith('sloplin:last-location:')))).toBe(false);
+  await page.reload();
+  await expect(page.locator('#workspace')).toBeVisible();
+  await expect(page.locator('#notes-heading')).toHaveText('All notes');
+  await expect(page.locator('#editor-empty')).toBeVisible();
+});
+
+test('keeps remembered locations separate for each server and account', async ({ page, server }) => {
+  const otherServer = new MockJoplinServer();
+  await otherServer.start();
+  try {
+    await connect(page, server);
+    await page.locator('#notes-list').getByRole('button', { name: /Example note/ }).click();
+    await page.locator('#settings-button').click();
+    await page.locator('#reopen-preference').selectOption('note');
+    await page.getByRole('button', { name: 'Save settings' }).click();
+    await page.locator('#disconnect-button').click();
+    server.userId = 'another-user';
+    await connect(page, server);
+    await expect(page.locator('#editor-empty')).toBeVisible();
+    await page.locator('#disconnect-button').click();
+    await connect(page, otherServer);
+    await expect(page.locator('#editor-empty')).toBeVisible();
+    await page.locator('#notes-list').getByRole('button', { name: /Example note/ }).click();
+    await page.locator('#disconnect-button').click();
+    server.userId = 'test-user';
+    await connect(page, server);
+    await expect(page.locator('#note-form')).toBeVisible();
+    await expect(page.locator('#note-title')).toHaveValue('Example note');
+    await page.locator('#settings-button').click();
+    await page.locator('#reopen-preference').selectOption('none');
+    await page.getByRole('button', { name: 'Save settings' }).click();
+    expect(await page.evaluate(() => Object.keys(localStorage).some(key => key.startsWith('sloplin:last-location:')))).toBe(false);
+  } finally {
+    await otherServer.close();
+  }
+});
+
+test('reopens a note with its rich-text warning and preserves Markdown when cancelled', async ({ page, server }) => {
+  const original = '==highlighted==';
+  server.items.set(`${noteId}.md`, noteContent(original));
+  await connect(page, server);
+  let warnings = 0;
+  page.on('dialog', async dialog => { warnings++; await dialog.dismiss(); });
+  await page.locator('#notes-list').getByRole('button', { name: /Example note/ }).click();
+  await expect(page.locator('#note-body')).toBeVisible();
+  await page.locator('#settings-button').click();
+  await page.locator('#reopen-preference').selectOption('note');
+  await page.getByRole('button', { name: 'Save settings' }).click();
+  await page.reload();
+  await expect(page.locator('#note-body')).toBeVisible();
+  await expect(page.locator('#note-body')).toHaveValue(original);
+  await expect.poll(() => warnings).toBe(2);
+  expect(parseNote(server.items.get(`${noteId}.md`) ?? '').body).toBe(original);
+});
+
+test('reports an invalid saved location without disconnecting', async ({ page, server }) => {
+  await connect(page, server);
+  await page.locator('#settings-button').click();
+  await page.locator('#reopen-preference').selectOption('note');
+  await page.getByRole('button', { name: 'Save settings' }).click();
+  await page.evaluate(() => {
+    const key = Object.keys(localStorage).find(item => item.startsWith('sloplin:last-location:'));
+    if (!key) throw new Error('Location key was not saved');
+    localStorage.setItem(key, '{invalid');
+  });
+  await page.reload();
+  await expect(page.locator('#workspace')).toBeVisible();
+  await expect(page.locator('#status-message')).toContainText('Could not restore the last location');
+  await expect(page.locator('#editor-empty')).toBeVisible();
+});
+
 test('does not show the login form while restoring a saved session', async ({ page, server }) => {
   await connect(page, server);
   let release = () => {};
@@ -227,11 +355,17 @@ test('restores the session after restarting the browser', async ({ playwright, b
   try {
     let page = await context.newPage();
     await connect(page, server);
+    await page.locator('#notes-list').getByRole('button', { name: /Example note/ }).click();
+    await page.locator('#settings-button').click();
+    await page.locator('#reopen-preference').selectOption('note');
+    await page.getByRole('button', { name: 'Save settings' }).click();
     await context.close();
     context = await playwright[browserName].launchPersistentContext(profile, { headless: true, baseURL: 'http://127.0.0.1:5173' });
     page = await context.newPage();
     await page.goto('http://127.0.0.1:5173/');
     await expect(page.locator('#workspace')).toBeVisible();
+    await expect(page.locator('#note-form')).toBeVisible();
+    await expect(page.locator('#note-title')).toHaveValue('Example note');
     expect(server.loginCount).toBe(1);
   } finally {
     await context.close();

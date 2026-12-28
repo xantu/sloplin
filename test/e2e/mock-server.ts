@@ -32,6 +32,7 @@ export class MockJoplinServer {
   forbidNextNoteWrite = false;
   repeatCursor = false;
   loginCount = 0;
+  userId = 'test-user';
   failSync = false;
   url = '';
   private writeGate: Promise<void> | null = null;
@@ -75,7 +76,7 @@ export class MockJoplinServer {
     if (request.method === 'OPTIONS') return respond(204, '');
     if (url.pathname === '/api/sessions') {
       this.loginCount++;
-      return respond(200, JSON.stringify({ id: 'test-session', user_id: 'test-user' }));
+      return respond(200, JSON.stringify({ id: 'test-session', user_id: this.userId }));
     }
     if (url.pathname === '/api/items/root:/info.json:/content') {
       if (this.failSync) return respond(503, '{"error":"Server unavailable"}');
