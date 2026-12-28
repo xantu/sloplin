@@ -437,6 +437,9 @@ const editorStatus = byId<HTMLElement>('editor-status');
 const encryptionWarning = byId<HTMLElement>('encryption-warning');
 const statusMessage = byId<HTMLElement>('status-message');
 const noteSearch = byId<HTMLInputElement>('note-search');
+const searchHelpButton = byId<HTMLButtonElement>('search-help-button');
+const searchHint = byId<HTMLElement>('search-hint');
+const searchError = byId<HTMLElement>('search-error');
 const noteSort = byId<HTMLSelectElement>('note-sort');
 const includeSubnotebooks = byId<HTMLInputElement>('include-subnotebooks');
 const refreshButton = byId<HTMLButtonElement>('refresh-button');
@@ -453,7 +456,6 @@ const itemDialogForm = byId<HTMLFormElement>('item-dialog-form');
 const itemName = byId<HTMLInputElement>('item-name');
 const itemParent = byId<HTMLSelectElement>('item-parent');
 let dialogAction: 'new-notebook' | 'edit-notebook' | 'move-note' = 'new-notebook';
-const newTodoButton = byId<HTMLButtonElement>('new-todo-button');
 const noteIsTodo = byId<HTMLInputElement>('note-is-todo');
 const noteTodoCompleted = byId<HTMLInputElement>('note-todo-completed');
 const noteTodoDue = byId<HTMLInputElement>('note-todo-due');
@@ -657,7 +659,6 @@ function setBusy(value: boolean): void {
   connectButton.disabled = value;
   saveButton.disabled = value || readOnly || !writesAllowed;
   newNoteButton.disabled = value || !writesAllowed;
-  newTodoButton.disabled = value || !writesAllowed;
   disconnectButton.disabled = value;
   settingsButton.disabled = value;
   historyCleanup.disabled = value || !writesAllowed || historyRetentionDays === 0;
@@ -851,10 +852,11 @@ function renderNotebooks(): void {
 
 function updateSelectionControls(): void {
   const selected = notes.filter(note => selectedNames.has(note.name));
+  const selecting = selectionMode || selectedNames.size > 1;
   selectionToolbar.hidden = selected.length <= 1;
   selectionCount.textContent = `${selected.length} note${selected.length === 1 ? '' : 's'} selected`;
-  selectNotesButton.setAttribute('aria-pressed', String(selectionMode));
-  selectNotesButton.textContent = selectionMode ? 'Done' : 'Select';
+  selectNotesButton.setAttribute('aria-pressed', String(selecting));
+  selectNotesButton.textContent = selecting ? 'Done' : 'Select';
   for (const container of [selectionToolbar, contextMenu]) {
     for (const button of container.querySelectorAll<HTMLButtonElement>('[data-note-action]')) {
       const action = button.dataset.noteAction;
@@ -908,7 +910,14 @@ function showNoteContextMenu(x: number, y: number): void {
 
 selectNotesButton.addEventListener('click', () => {
   if (busy) return;
-  selectionMode = !selectionMode;
+  if (selectionMode || selectedNames.size > 1) {
+    selectionMode = false;
+    selectedNames.clear();
+    if (selectedName) selectedNames.add(selectedName);
+    selectionAnchor = selectedName;
+  } else {
+    selectionMode = true;
+  }
   renderNotes();
 });
 byId<HTMLButtonElement>('clear-selection-button').addEventListener('click', () => {
@@ -932,9 +941,8 @@ document.addEventListener('keydown', event => {
 function renderNotes(): void {
   const query = parseSearch(noteSearch.value);
   const error = query.error;
-  const searchHint = byId<HTMLElement>('search-hint');
-  searchHint.textContent = error ?? 'Use title:, body:, notebook:, tag:, is:, created:, updated:, quotes, and - to exclude.';
-  searchHint.classList.toggle('is-error', Boolean(error));
+  searchError.textContent = error ?? '';
+  searchError.hidden = !error;
   noteSearch.setAttribute('aria-invalid', String(Boolean(error)));
   const currentNotes = visibleNotes();
   const visibleNames = new Set(currentNotes.map(note => note.name));
@@ -1000,7 +1008,7 @@ function renderNotes(): void {
         note.due ? `Due ${new Date(note.due).toLocaleString()}` : '',
         note.updated ? new Date(note.updated).toLocaleString() : ''].filter(Boolean).join(' · ');
     button.append(title, meta);
-    if (selectionMode) {
+    if (selectionMode || selectedNames.size > 1) {
       const checkbox = document.createElement('input');
       checkbox.type = 'checkbox';
       checkbox.checked = selectedNames.has(note.name);
@@ -1310,7 +1318,7 @@ async function selectNote(name: string, restoring = false): Promise<void> {
   }
 }
 
-async function startNewNote(todo = false): Promise<void> {
+async function startNewNote(): Promise<void> {
   if (busy || !writesAllowed || !confirmDiscard()) return;
   setBusy(true);
   try {
@@ -1328,8 +1336,6 @@ async function startNewNote(todo = false): Promise<void> {
     noteTitle.value = '';
     noteBody.value = '';
     loadNoteProperties();
-    noteIsTodo.checked = todo;
-    updateTodoControls();
     noteAttachments.replaceChildren();
     noteAttachments.hidden = true;
     editorStatus.textContent = 'New note · not saved yet';
@@ -1629,7 +1635,6 @@ noteForm.addEventListener('submit', event => {
 });
 
 newNoteButton.addEventListener('click', () => void startNewNote());
-newTodoButton.addEventListener('click', () => void startNewNote(true));
 allNotesButton.addEventListener('click', () => {
   if (busy) return;
   showingTrash = false;
@@ -2270,6 +2275,10 @@ historyRestore.addEventListener('click', () => {
   });
 });
 noteSearch.addEventListener('input', renderNotes);
+searchHelpButton.addEventListener('click', () => {
+  searchHint.hidden = !searchHint.hidden;
+  searchHelpButton.setAttribute('aria-expanded', String(!searchHint.hidden));
+});
 noteSort.addEventListener('change', renderNotes);
 includeSubnotebooks.addEventListener('change', renderNotes);
 refreshButton.addEventListener('click', () => void runOperation(refreshItems));

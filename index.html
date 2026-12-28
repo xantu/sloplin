@@ -81,13 +81,16 @@
               <div>
                 <h2><span id="notes-heading">All notes</span> <span id="notes-count" class="count"></span></h2>
               </div>
-              <button id="new-note-button" class="button button-icon" type="button" aria-label="Create note" title="Create note">+</button>
-              <button id="new-todo-button" type="button">New to-do</button>
+              <button id="new-note-button" type="button" aria-label="Create note" title="Create note">New</button>
               <button id="select-notes-button" type="button" aria-pressed="false">Select</button>
             </div>
             <div class="note-filters">
-              <input id="note-search" type="search" aria-label="Search notes" aria-describedby="search-hint" placeholder="Search title and text" />
-              <small id="search-hint">Use title:, body:, notebook:, tag:, is:, created:, updated:, quotes, and - to exclude.</small>
+              <div class="note-search-row">
+                <input id="note-search" type="search" aria-label="Search notes" aria-describedby="search-error" placeholder="Search title and text" />
+                <button id="search-help-button" type="button" aria-label="Search help" aria-expanded="false" aria-controls="search-hint">?</button>
+              </div>
+              <small id="search-hint" hidden>Use title:, body:, notebook:, tag:, is:, created:, updated:, quotes, and - to exclude.</small>
+              <small id="search-error" class="is-error" role="status" hidden></small>
               <label class="include-subnotebooks"><input id="include-subnotebooks" type="checkbox" /> Include sub-notebooks</label>
               <select id="note-sort" aria-label="Sort notes">
                 <option value="updated">Last updated</option>

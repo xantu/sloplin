@@ -25,6 +25,57 @@ function addSelectionFixtures(server: MockJoplinServer): void {
   server.items.set(`${batchTagId}.md`, `Example tag\n\nid: ${batchTagId}\nencryption_applied: 0\ntype_: 5`);
 }
 
+test('creates a regular note that can be changed into a to-do', async ({ page, server }) => {
+  await connect(page, server);
+  const create = page.locator('#new-note-button');
+  await expect(create).toHaveText('New');
+  await expect(page.getByRole('button', { name: 'New to-do' })).toHaveCount(0);
+  await create.click();
+  await page.locator('#note-title').fill('New task');
+  await expect(page.locator('#note-is-todo')).not.toBeChecked();
+  await page.locator('#save-button').click();
+  const saved = () => [...server.items.values()].find(item => item.startsWith('New task\n\n'));
+  await expect.poll(() => saved()).toContain('is_todo: 0');
+  await page.locator('#note-is-todo').check();
+  await page.locator('#save-button').click();
+  await expect.poll(() => saved()).toContain('is_todo: 1');
+});
+
+test('toggles search help beside the input while keeping syntax errors visible', async ({ page, server }) => {
+  await connect(page, server);
+  const input = page.locator('#note-search');
+  const helpButton = page.getByRole('button', { name: 'Search help' });
+  const help = page.locator('#search-hint');
+  const error = page.locator('#search-error');
+  await expect(help).toBeHidden();
+  await expect(helpButton).toHaveAttribute('aria-expanded', 'false');
+  const inputBox = await input.boundingBox();
+  const buttonBox = await helpButton.boundingBox();
+  const refreshBox = await page.locator('#refresh-button').boundingBox();
+  if (!inputBox || !buttonBox || !refreshBox) throw new Error('Search controls are not visible');
+  expect(buttonBox.width).toBe(32);
+  expect(buttonBox.width).toBeLessThan(refreshBox.width);
+  expect(buttonBox.x).toBeGreaterThanOrEqual(inputBox.x + inputBox.width);
+  expect(buttonBox.y).toBe(inputBox.y);
+  await helpButton.focus();
+  await page.keyboard.press('Enter');
+  await expect(help).toBeVisible();
+  await expect(helpButton).toHaveAttribute('aria-expanded', 'true');
+  await helpButton.click();
+  await expect(help).toBeHidden();
+  await input.fill('title:');
+  await expect(error).toHaveText('Enter a value for each search term.');
+  await expect(error).toBeVisible();
+  await expect(input).toHaveAttribute('aria-invalid', 'true');
+  await helpButton.click();
+  await expect(help).toBeVisible();
+  await expect(error).toBeVisible();
+  await input.fill('title:Example');
+  await expect(error).toBeHidden();
+  await expect(input).toHaveAttribute('aria-invalid', 'false');
+  await expect(page.locator('#notes-list')).toContainText('Example note');
+});
+
 test('selects notes with modifiers, context menu, and touch-friendly checkboxes', async ({ page, server }) => {
   addSelectionFixtures(server);
   await connect(page, server);
@@ -60,6 +111,73 @@ test('selects notes with modifiers, context menu, and touch-friendly checkboxes'
   await expect(page.locator('#selection-count')).toHaveText('2 notes selected');
   await page.locator('#note-search').fill('Charlie');
   await expect(page.locator('#selection-count')).toHaveText('1 note selected');
+});
+
+test('shows padded checkboxes for modifier selections without entering selection mode', async ({ page, server }) => {
+  addSelectionFixtures(server);
+  await connect(page, server);
+  const rows = page.locator('#notes-list .note-row');
+  const alpha = rows.filter({ hasText: 'Alpha' });
+  const bravo = rows.filter({ hasText: 'Bravo' });
+  const alphaCheckbox = page.getByRole('checkbox', { name: 'Select Alpha' });
+  const bravoCheckbox = page.getByRole('checkbox', { name: 'Select Bravo' });
+  await alpha.click();
+  await expect(alphaCheckbox).toHaveCount(0);
+  await bravo.click({ modifiers: ['ControlOrMeta'] });
+  await expect(alphaCheckbox).toBeChecked();
+  await expect(bravoCheckbox).toBeChecked();
+  await expect(page.getByRole('checkbox', { name: 'Select Charlie' })).not.toBeChecked();
+  const entryBox = await alpha.locator('..').boundingBox();
+  const checkboxBox = await alphaCheckbox.boundingBox();
+  const rowBox = await alpha.boundingBox();
+  if (!entryBox || !checkboxBox || !rowBox) throw new Error('Selection controls are not visible');
+  expect(checkboxBox.x - entryBox.x).toBeGreaterThanOrEqual(8);
+  expect(rowBox.x - checkboxBox.x - checkboxBox.width).toBeGreaterThanOrEqual(8);
+  await bravoCheckbox.click();
+  await expect(alphaCheckbox).toHaveCount(0);
+  await bravo.click({ modifiers: ['ControlOrMeta'] });
+  await rows.filter({ hasText: 'Charlie' }).click();
+  await expect(page.locator('#note-title')).toHaveValue('Charlie');
+  await expect(alphaCheckbox).toHaveCount(0);
+  await page.locator('#select-notes-button').click();
+  await expect(page.getByRole('checkbox', { name: 'Select Charlie' })).toBeChecked();
+});
+
+test('Done exits manual and modifier multi-selection', async ({ page, server }) => {
+  addSelectionFixtures(server);
+  await connect(page, server);
+  const alpha = page.locator('#notes-list .note-row').filter({ hasText: 'Alpha' });
+  const bravo = page.locator('#notes-list .note-row').filter({ hasText: 'Bravo' });
+  const select = page.locator('#select-notes-button');
+  const alphaCheckbox = page.getByRole('checkbox', { name: 'Select Alpha' });
+  const bravoCheckbox = page.getByRole('checkbox', { name: 'Select Bravo' });
+  await alpha.click();
+  await select.click();
+  await expect(select).toHaveText('Done');
+  await bravoCheckbox.check();
+  await expect(page.locator('#selection-toolbar')).toBeVisible();
+  await select.click();
+  await expect(select).toHaveText('Select');
+  await expect(select).toHaveAttribute('aria-pressed', 'false');
+  await expect(alphaCheckbox).toHaveCount(0);
+  await expect(page.locator('#selection-toolbar')).toBeHidden();
+  await expect(alpha).toHaveAttribute('aria-pressed', 'true');
+  await expect(bravo).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.locator('#note-title')).toHaveValue('Alpha');
+
+  await bravo.click({ modifiers: ['ControlOrMeta'] });
+  await expect(select).toHaveText('Done');
+  await expect(select).toHaveAttribute('aria-pressed', 'true');
+  await bravoCheckbox.click();
+  await expect(select).toHaveText('Select');
+  await expect(alphaCheckbox).toHaveCount(0);
+  await bravo.click({ modifiers: ['ControlOrMeta'] });
+  await select.click();
+  await expect(select).toHaveText('Select');
+  await expect(alphaCheckbox).toHaveCount(0);
+  await expect(page.locator('#selection-toolbar')).toBeHidden();
+  await expect(alpha).toHaveAttribute('aria-pressed', 'true');
+  await expect(bravo).toHaveAttribute('aria-pressed', 'false');
 });
 
 test('reports partial batch move failures without overwriting an unsaved draft', async ({ page, server }) => {
