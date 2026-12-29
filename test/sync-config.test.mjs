@@ -14,7 +14,7 @@ test('requires a supported sync format and minimum client version for writes', (
     [{ appMinVersion: '4.0.0' }, false],
     [{ appMinVersion: '3.7.0-beta' }, false],
     [{ version: 4 }, false],
-    [{ e2ee: { value: true } }, false],
+    [{ e2ee: { value: true } }, true],
   ]) assert.equal(syncConfigSupportsWrites(parseSyncConfig(config(overrides))), writable);
 });
 

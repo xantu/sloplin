@@ -18,11 +18,13 @@
     "@milkdown/preset-gfm": "7.27.0",
     "@milkdown/prose": "7.27.0",
     "@milkdown/utils": "7.27.0",
-    "diff-match-patch": "1.0.5"
+    "diff-match-patch": "1.0.5",
+    "sjcl": "1.0.8"
   },
   "devDependencies": {
     "@playwright/test": "1.66.1",
     "@types/diff-match-patch": "1.0.36",
+    "@types/sjcl": "1.0.34",
     "typescript": "7.1.2",
     "vite": "8.4.6"
   }

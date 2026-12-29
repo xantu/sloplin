@@ -262,6 +262,7 @@ input[type="checkbox"] { min-height: 0; width: 15px; height: 15px; margin: 0; }
 .history-content label { display: grid; gap: 4px; min-width: 0; }
 #history-preview { width: 100%; height: min(35vh, 280px); resize: vertical; }
 #history-message { color: var(--error); }
+.unlock-error { color: var(--error); margin: 0; }
 .wysiwyg-editor .ProseMirror img { max-width: 100%; height: auto; }
 .resource-image-error { border: 1px solid #b33; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

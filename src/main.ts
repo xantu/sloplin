@@ -12,7 +12,10 @@ import { matchesSearch, parseSearch } from './note-search';
 import { createRevision, parseRevision, planHistoryCleanup, rebaseRevision, reconstructRevision } from './note-history';
 import { findUnusedAttachments } from './attachment-cleanup';
 import { richTextMayChangeMarkdown } from './markdown-risk';
-import { parseSyncConfig, syncConfigSupportsWrites } from './sync-config';
+import { activeMasterKey, encryptionFingerprint, parseSyncConfig, syncConfigSupportsWrites } from './sync-config';
+import { decryptBytes, decryptItem, encryptBytes, encryptItem, itemCipherText, itemFields } from './e2ee';
+import { KeyStore } from './key-store';
+import type { LoadedKey } from './e2ee';
 import type { Revision } from './note-history';
 import type { SyncConfig } from './sync-config';
 
@@ -49,6 +52,7 @@ type Notebook = {
   title: string;
   parent_id: string;
   encrypted: boolean;
+  shared: boolean;
 };
 
 type PaginatedItems = {
@@ -59,7 +63,9 @@ type PaginatedItems = {
 
 type Tag = { name: string; id: string; title: string; encrypted: boolean; serialized: string };
 type NoteTag = { name: string; id: string; noteId: string; tagId: string; encrypted: boolean };
-type Resource = { name: string; id: string; title: string; mime: string; encrypted: boolean; size: number; version: string };
+type Resource = {
+  name: string; id: string; title: string; mime: string; encrypted: boolean; blobEncrypted: boolean; size: number; version: string;
+};
 type Library = { notes: ListedNote[]; notebooks: Notebook[]; deletedNotebooks: Notebook[]; tags: Tag[]; noteTags: NoteTag[]; resources: Resource[]; revisions: string[]; rawItems: { name: string; serialized: string }[] };
 
 function noteUnavailable(note: ParsedNote | null): boolean {
@@ -87,7 +93,14 @@ const rootNotebookId = '000000000000000000000000000000F1';
 const locationKeyPrefix = 'sloplin:last-location:';
 
 class JoplinApi {
-  public constructor(private readonly baseUrl: string, private session: Session | null = null) {}
+  public keys: KeyStore | null = null;
+  // Sync configuration that writes were enabled for; decides whether new data is encrypted.
+  public config: SyncConfig | null = null;
+  private sharedFolderIds = new Set<string>();
+
+  public constructor(private readonly baseUrl: string, private session: Session | null = null) {
+    if (session) this.keys = new KeyStore(this.accountKey());
+  }
 
   public async login(email: string, password: string): Promise<Session> {
     let response: Response;
@@ -115,7 +128,22 @@ class JoplinApi {
       throw new Error('Joplin Server returned an invalid session.');
     }
     this.session = session;
+    this.keys = new KeyStore(this.accountKey());
     return session;
+  }
+
+  private accountKey(): string {
+    if (!this.session) throw new Error('Not connected to Joplin Server.');
+    return JSON.stringify([this.baseUrl, this.session.user_id]);
+  }
+
+  public get encrypting(): boolean {
+    return Boolean(this.config?.e2ee);
+  }
+
+  public canEncrypt(config: SyncConfig): boolean {
+    const key = activeMasterKey(config);
+    return Boolean(key && this.keys?.has(key.id) && this.keys.matches(config));
   }
 
   public clearSession(): void {
@@ -141,6 +169,7 @@ class JoplinApi {
     const resources: Resource[] = [];
     const revisions: string[] = [];
     const rawItems: { name: string; serialized: string }[] = [];
+    const sharedFolderIds = new Set<string>();
 
     const listChildren = async (): Promise<ServerItem[]> => {
       let cursor: string | undefined;
@@ -185,6 +214,7 @@ class JoplinApi {
 
       for (const { name, item, serialized } of parsedItems) {
         rawItems.push({ name, serialized });
+        if (item?.type === 2 && metadataValue(item.metadata, 'share_id')) sharedFolderIds.add(item.id);
         if (getItemType(serialized) === 13) revisions.push(serialized);
         if (!item) continue;
 
@@ -197,6 +227,7 @@ class JoplinApi {
             title: item.encrypted ? '' : item.title,
             parent_id: item.parentId,
             encrypted: item.encrypted,
+            shared: Boolean(metadataValue(item.metadata, 'share_id')),
           });
         } else if (item.type === 5) {
           tags.push({ name, id: item.id, title: unescapeItemTitle(item.title), encrypted: item.encrypted, serialized });
@@ -210,11 +241,13 @@ class JoplinApi {
             name, id: item.id, title: unescapeItemTitle(item.title), mime: metadataValue(item.metadata, 'mime'),
             size: Number(metadataValue(item.metadata, 'size')) || 0,
             version: `${metadataValue(item.metadata, 'updated_time')}:${metadataValue(item.metadata, 'blob_updated_time')}`,
-            encrypted: item.encrypted || metadataValue(item.metadata, 'encryption_blob_encrypted') === '1',
+            encrypted: item.encrypted,
+            blobEncrypted: metadataValue(item.metadata, 'encryption_blob_encrypted') === '1',
           });
         }
       }
     }
+    this.sharedFolderIds = sharedFolderIds;
 
     return {
       notes: notes.sort((a, b) => a.name.localeCompare(b.name)),
@@ -229,14 +262,55 @@ class JoplinApi {
   }
 
   public async getNote(name: string): Promise<string> {
-    return this.requestText(this.url(`api/items/root:/${encodeItemName(name)}:/content`));
+    const serialized = await this.requestText(this.url(`api/items/root:/${encodeItemName(name)}:/content`));
+    const keys = this.keys;
+    if (!keys?.unlocked || !serialized.includes('encryption_applied: 1')) return serialized;
+    try {
+      if (itemCipherText(serialized) === null) return serialized;
+    } catch {
+      return serialized;
+    }
+    const generation = keys.generation;
+    let plainText: string;
+    try {
+      plainText = await decryptItem(serialized, keys.lookup);
+    } catch {
+      // Items that cannot be decrypted stay locked, as in Joplin.
+      return serialized;
+    }
+    if (keys !== this.keys || generation !== keys.generation) throw new Error('Encryption was locked while loading notes.');
+    return plainText;
   }
 
   public async saveNote(name: string, content: string): Promise<void> {
-    await this.saveFile(name, new Blob([content], { type: 'text/plain;charset=utf-8' }));
+    if (this.encrypting) {
+      const fields = itemFields(content);
+      if (fields.get('share_id') || fields.get('is_shared') === '1' || this.sharedFolderIds.has(fields.get('parent_id') ?? '')) {
+        throw new Error('Changing shared or published items is not supported while encryption is enabled.');
+      }
+      content = await this.encrypt(key => encryptItem(content, key.id, key.loaded));
+    }
+    await this.upload(name, new Blob([content], { type: 'text/plain;charset=utf-8' }));
   }
 
   public async saveFile(name: string, content: Blob): Promise<void> {
+    if (!name.startsWith('.resource/')) throw new Error('Only attachments can be uploaded as files.');
+    if (this.encrypting) {
+      const bytes = new Uint8Array(await content.arrayBuffer());
+      content = new Blob([await this.encrypt(key => encryptBytes(bytes, key.id, key.loaded))], { type: 'text/plain' });
+    }
+    await this.upload(name, content);
+  }
+
+  private async encrypt(action: (key: { id: string; loaded: LoadedKey }) => Promise<string>): Promise<string> {
+    const config = this.config;
+    const key = config && activeMasterKey(config);
+    const loaded = key && this.canEncrypt(config) ? this.keys?.lookup(key.id) : undefined;
+    if (!key || !loaded) throw new Error('Unlock encryption before making changes.');
+    return action({ id: key.id, loaded });
+  }
+
+  private async upload(name: string, content: Blob): Promise<void> {
     const form = new FormData();
     form.append('file', content, 'item');
 
@@ -255,9 +329,19 @@ class JoplinApi {
     return parseSyncConfig(text);
   }
 
-  public async getFile(name: string): Promise<Blob> {
+  public async getFile(name: string, encrypted = false, maxSize = Infinity): Promise<Blob> {
     const response = await this.request(this.url(`api/items/root:/${encodeItemName(name)}:/content`));
-    return response.blob();
+    const blob = await response.blob();
+    // Encrypted data is about 1.4 times larger than the original because it is base64-encoded.
+    if (blob.size > (encrypted ? maxSize * 1.5 + 65536 : maxSize)) throw new Error('The attachment is too large to open.');
+    if (!encrypted) return blob;
+    const keys = this.keys;
+    if (!keys?.unlocked) throw new Error('Unlock encryption to open this attachment.');
+    const generation = keys.generation;
+    const bytes = await decryptBytes(await blob.text(), keys.lookup);
+    if (keys !== this.keys || generation !== keys.generation) throw new Error('Encryption was locked while opening the attachment.');
+    if (bytes.length > maxSize) throw new Error('The attachment is too large to open.');
+    return new Blob([bytes]);
   }
 
   private url(path: string): string {
@@ -393,6 +477,12 @@ const workspace = byId<HTMLElement>('workspace');
 const connectionState = byId<HTMLElement>('connection-state');
 const disconnectButton = byId<HTMLButtonElement>('disconnect-button');
 const settingsButton = byId<HTMLButtonElement>('settings-button');
+const encryptionButton = byId<HTMLButtonElement>('encryption-button');
+const unlockDialog = byId<HTMLDialogElement>('unlock-dialog');
+const unlockForm = byId<HTMLFormElement>('unlock-form');
+const unlockPassword = byId<HTMLInputElement>('unlock-password');
+const unlockPersist = byId<HTMLInputElement>('unlock-persist');
+const unlockError = byId<HTMLElement>('unlock-error');
 const settingsDialog = byId<HTMLDialogElement>('settings-dialog');
 const settingsForm = byId<HTMLFormElement>('settings-form');
 const themePreferenceInput = byId<HTMLSelectElement>('theme-preference');
@@ -661,6 +751,7 @@ function setBusy(value: boolean): void {
   newNoteButton.disabled = value || !writesAllowed;
   disconnectButton.disabled = value;
   settingsButton.disabled = value;
+  encryptionButton.disabled = value;
   historyCleanup.disabled = value || !writesAllowed || historyRetentionDays === 0;
   attachmentsReview.disabled = value || !writesAllowed;
   noteTitle.disabled = editorBusy || readOnly;
@@ -704,11 +795,36 @@ function setConnected(value: boolean): void {
   workspace.hidden = !value;
   disconnectButton.hidden = !value;
   settingsButton.hidden = !value;
+  updateEncryptionButton();
   connectionState.textContent = value ? 'Connected to Joplin Server' : 'Not connected';
   connectionState.classList.toggle('is-connected', value);
-  byId<HTMLElement>('read-only-warning').hidden = !value || writesAllowed;
+  updateReadOnlyWarning(value);
 }
 
+function updateEncryptionButton(): void {
+  encryptionButton.hidden = !api?.config?.e2ee || workspace.hidden;
+  encryptionButton.textContent = api?.keys?.unlocked ? 'Lock' : 'Unlock';
+}
+
+function readOnlyReason(): string {
+  const config = api?.config;
+  if (config?.e2ee && syncConfigSupportsWrites(config)) {
+    if (!api?.keys?.unlocked) return 'Encrypted: unlock encryption to read and edit encrypted notes.';
+    if (!activeMasterKey(config)) return 'Read-only: Joplin has no active encryption key.';
+    return 'Read-only: the active encryption key is not unlocked. Lock and unlock with its password.';
+  }
+  return 'Read-only: this sync configuration requires an unsupported client version.';
+}
+
+function updateReadOnlyWarning(connected = !workspace.hidden): void {
+  const warning = byId<HTMLElement>('read-only-warning');
+  warning.hidden = !connected || writesAllowed;
+  warning.textContent = readOnlyReason();
+}
+
+function updateWritesAllowed(config: SyncConfig): void {
+  writesAllowed = Boolean(api && syncConfigSupportsWrites(config) && (!config.e2ee || api.canEncrypt(config)));
+}
 function visibleNotes(): ListedNote[] {
   const query = parseSearch(noteSearch.value);
   const included = new Set(selectedNotebookId ? [selectedNotebookId] : []);
@@ -1389,7 +1505,15 @@ function parseServerUrl(rawUrl: string): URL {
 async function finishConnection(): Promise<void> {
   if (!api) throw new Error('Not connected to Joplin Server.');
   const sync = await api.getSyncConfig();
-  writesAllowed = syncConfigSupportsWrites(sync);
+  api.config = sync;
+  if (sync.e2ee && api.keys) {
+    try {
+      await api.keys.restore(sync);
+    } catch {
+      api.keys.clear();
+    }
+  }
+  updateWritesAllowed(sync);
   revisionServiceEnabled = sync.revisionServiceEnabled;
   await refreshItems();
 }
@@ -1398,10 +1522,80 @@ function showConnected(): void {
   setConnected(true);
   showStatus(writesAllowed
     ? `Connected. Found ${notes.length} note${notes.length === 1 ? '' : 's'}.`
-    : 'Read-only: encryption is enabled or this sync configuration requires an unsupported client version.', !writesAllowed);
+    : readOnlyReason(), !writesAllowed);
   loadHistoryRetention();
   scheduleHistoryCleanup(30000);
+  if (api?.config?.e2ee && !api.keys?.unlocked) openUnlockDialog();
 }
+
+function openUnlockDialog(): void {
+  unlockPassword.value = '';
+  unlockPersist.checked = false;
+  unlockError.hidden = true;
+  if (!unlockDialog.open) unlockDialog.showModal();
+  unlockPassword.focus();
+}
+
+async function reloadAfterEncryptionChange(): Promise<void> {
+  const name = selectedName;
+  resourceUrls.clear();
+  for (const url of objectUrls) URL.revokeObjectURL(url);
+  objectUrls.clear();
+  // The user already confirmed discarding any draft.
+  await showEmptyEditor();
+  await refreshItems();
+  if (name && notes.some(note => note.name === name)) await selectNote(name, true);
+  updateEncryptionButton();
+  updateReadOnlyWarning();
+}
+
+encryptionButton.addEventListener('click', () => {
+  if (!api || busy) return;
+  if (!api.keys?.unlocked) {
+    openUnlockDialog();
+    return;
+  }
+  if (!confirmDiscard()) return;
+  void runOperation(async () => {
+    if (!api?.config) throw new Error('Not connected.');
+    window.clearTimeout(autosaveTimer);
+    await api.keys?.lock();
+    updateWritesAllowed(api.config);
+    await reloadAfterEncryptionChange();
+    showStatus('Encryption locked.');
+  });
+});
+
+byId<HTMLButtonElement>('unlock-cancel').addEventListener('click', () => unlockDialog.close());
+unlockForm.addEventListener('submit', event => {
+  event.preventDefault();
+  if (!api || busy) return;
+  const password = unlockPassword.value;
+  const persist = unlockPersist.checked;
+  if (!confirmDiscard()) return;
+  unlockError.hidden = true;
+  void runOperation(async () => {
+    if (!api?.keys) throw new Error('Not connected.');
+    unlockForm.inert = true;
+    try {
+      const config = await api.getSyncConfig();
+      api.config = config;
+      revisionServiceEnabled = config.revisionServiceEnabled;
+      await api.keys.unlock(config, password, persist);
+    } catch (error) {
+      unlockError.textContent = error instanceof Error ? error.message : 'Could not unlock encryption.';
+      unlockError.hidden = false;
+      return;
+    } finally {
+      unlockForm.inert = false;
+    }
+    unlockPassword.value = '';
+    unlockDialog.close();
+    updateWritesAllowed(api.config);
+    await reloadAfterEncryptionChange();
+    showStatus(writesAllowed ? 'Encryption unlocked.' : readOnlyReason(), !writesAllowed);
+  });
+});
 
 async function restoreLastLocation(): Promise<void> {
   lastLocation = emptyLastLocation();
@@ -1706,9 +1900,15 @@ disconnectButton.addEventListener('click', async () => {
     return;
   }
   await switchEditorMode('markdown');
+  try {
+    await api?.keys?.lock();
+  } catch (error) {
+    showStatus(`Could not remove saved encryption keys: ${error instanceof Error ? error.message : String(error)}`, true);
+  }
   api?.clearSession();
   api = null;
   writesAllowed = false;
+  unlockDialog.close();
   notes = [];
   noteSnapshots.clear();
   selectedNames.clear();
@@ -1808,9 +2008,12 @@ async function assertWritable(): Promise<void> {
   if (!api || !writesAllowed) throw new Error('Changes are disabled for this server.');
   const config = await api.getSyncConfig();
   revisionServiceEnabled = config.revisionServiceEnabled;
-  if (!syncConfigSupportsWrites(config)) {
+  if (!syncConfigSupportsWrites(config) || !api.config ||
+      encryptionFingerprint(config) !== encryptionFingerprint(api.config)) {
     writesAllowed = false;
-    byId<HTMLElement>('read-only-warning').hidden = false;
+    updateReadOnlyWarning();
+    byId<HTMLElement>('read-only-warning').textContent =
+      'Read-only: the sync configuration or encryption settings changed. Reconnect, or lock and unlock again.';
     throw new Error('Sync configuration changed. Changes are disabled to protect your data.');
   }
 }
@@ -2670,21 +2873,20 @@ function createObjectUrl(blob: Blob): string {
 }
 
 function resourceSignature(resource: Resource): string {
-  return `${resource.name}:${resource.mime}:${resource.size}:${resource.encrypted}:${resource.version}`;
+  return `${resource.name}:${resource.mime}:${resource.size}:${resource.encrypted}:${resource.blobEncrypted}:${resource.version}`;
 }
 
 async function getResourceUrl(id: string): Promise<string> {
   const resource = resources.find(item => item.id === id);
   const client = api;
   if (!client || !resource) throw new Error('Attachment not found. Refresh the library and try again.');
-  if (resource.encrypted) throw new Error('Encrypted attachments cannot be opened.');
+  if (resource.encrypted) throw new Error('This attachment is encrypted. Unlock encryption to open it.');
   if (resource.size > maxAttachmentSize) throw new Error('Attachments larger than 50 MiB cannot be opened by this prototype.');
   const existing = resourceUrls.get(id);
   if (existing && existing.signature === resourceSignature(resource)) return existing.promise;
   const signature = resourceSignature(resource);
-  const request = client.getFile(`.resource/${id}`).then(blob => {
+  const request = client.getFile(`.resource/${id}`, resource.blobEncrypted, maxAttachmentSize).then(blob => {
     if (client !== api) throw new Error('The connection changed while downloading the attachment.');
-    if (blob.size > maxAttachmentSize) throw new Error('Attachments larger than 50 MiB cannot be opened by this prototype.');
     const mime = supportedImageTypes.has(resource.mime) ? resource.mime : 'application/octet-stream';
     return createObjectUrl(new Blob([blob], { type: mime }));
   }).catch(error => {
@@ -2751,7 +2953,7 @@ attachmentInput.addEventListener('change', () => {
     }
     const metadata = createMetadataItem(id, 4, {
       mime, file_extension: title.split('.').length > 1 ? title.split('.').at(-1) ?? '' : '',
-      size: String(file.size), encryption_blob_encrypted: '0',
+      size: String(file.size), encryption_blob_encrypted: api.encrypting ? '1' : '0',
       blob_updated_time: String(Date.now()), share_id: metadataValue(selectedNote.metadata, 'share_id'),
       is_shared: metadataValue(selectedNote.metadata, 'is_shared') || '0',
     });
@@ -2764,7 +2966,7 @@ attachmentInput.addEventListener('change', () => {
       }
       throw error;
     }
-    resources.push({ name: `${id}.md`, id, title, mime, encrypted: false, size: file.size, version: metadataValue(metadata, 'updated_time') + ':' + metadataValue(metadata, 'blob_updated_time') });
+    resources.push({ name: `${id}.md`, id, title, mime, encrypted: false, blobEncrypted: api.encrypting, size: file.size, version: metadataValue(metadata, 'updated_time') + ':' + metadataValue(metadata, 'blob_updated_time') });
     const markdown = `${supportedImageTypes.has(mime) ? '!' : ''}[${escapeMarkdownLabel(title)}](:/${id})`;
     try {
       if (editorMode === 'wysiwyg' && wysiwygEditor) {

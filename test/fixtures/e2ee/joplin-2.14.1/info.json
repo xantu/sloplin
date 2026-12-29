@@ -1,0 +1,37 @@
+{
+	"version": 3,
+	"e2ee": {
+		"value": true,
+		"updatedTime": 1798555674420
+	},
+	"activeMasterKeyId": {
+		"value": "a59aec1bd13c49b482cafebb2f9f82cc",
+		"updatedTime": 1798555674420
+	},
+	"masterKeys": [
+		{
+			"checksum": "",
+			"encryption_method": 4,
+			"content": "{\"iv\":\"NtmAqFzPngbUDivBidZIIg==\",\"v\":1,\"iter\":10000,\"ks\":256,\"ts\":64,\"mode\":\"ccm\",\"adata\":\"\",\"cipher\":\"aes\",\"salt\":\"Nz4Q4qbZtj8=\",\"ct\":\"MPpDc3bkrbveAs54+mZrR4gQAM/7dXr7cYYKJyW8JIR5KscoCUSmN29pyioP+/UcjLLXVPU7buemJIBnOfcLlelb71PKuehdi9mYgh83/9oPkjABpWlux6F4X9IH7Hb0Oka4KbbL10fbZLTtO1qAJJCzDZ0kTt/S2DNZf1Rt9CtdHcymB6pHC4oLN3WlbQx6SsTt/o3RLH/JxriFB9VlayUm8xNXg/OQvVlcTAQMPzzfhgvW13VUaaoLhqsTIHUB/AqTEErPo3kAGT4AE2rwcOMI0MccVghPX4fnHESk9BVCi+Pf4iYfo2BxfCDszzF4H+BROaFu6Hv8Xcr0F3bjMiNVvlCv32BJV4FJ5JxEIo2PD0DtJi3dc8WeJqrSiVcAwOAV8k62LWG6jHkRjhArxQM2/b6ON0M1D8zWz1jzfkFYjjz6J4fOOkCjBRNjYdB0ab5WxSON/uEaldt3jnQijsb37fEPp54sQlpdGc2Ri+4TwZrm3L/1ol1BO2bw8q4+ib9wJD4jnawYYT+dQZ2/CSl6PfDPms4Niq0blF1GqHHI77hhrA7ATYAq17gp9MwbBcrF9kh1PmuUz7FH55hHvI1N2OKJMT3RBHfO8hFaayM5U/ifKLLJzl3a7Jo/bI1j32D3Ng7xU2rg7r2W78QoT0YLhuhPg8Qi/FJl6nxYL2YuIIgTFiZAzA==\"}",
+			"created_time": 1798555674419,
+			"updated_time": 1798555681385,
+			"source_application": "net.cozic.joplin-cli",
+			"hasBeenUsed": true,
+			"id": "a59aec1bd13c49b482cafebb2f9f82cc"
+		}
+	],
+	"ppk": {
+		"value": {
+			"id": "8SmQvU7JHa1t0NU4WNgzw0",
+			"keySize": 2048,
+			"privateKey": {
+				"encryptionMethod": 4,
+				"ciphertext": "{\"iv\":\"jCF64sbXra4pzilKoLdekg==\",\"v\":1,\"iter\":10000,\"ks\":256,\"ts\":64,\"mode\":\"ccm\",\"adata\":\"\",\"cipher\":\"aes\",\"salt\":\"Nz4Q4qbZtj8=\",\"ct\":\"aGzwXw/E/Mdu2zBwGQse9E/8boTYuOYOmU6YRLaGBknbwUiHBcd4+t47nPNFRx0LP57MGMioIpe8AuYMFMrDjhJ15DrMnl6NdW6Ch8Z6BakkQ/tZaW2VMlc8H+W/3gHtFXj7azLh1tCFVOqdgFma1jfM7H5kgSvJFfu8puyuVYqRId4z0aLnRm3+5wE2dAvSZ95UnRYzwnUyu+hLfbP2GicZXbU/8jXhNwaeCkzFU95mRHe0qxOoNbkRA93mp3wy+lW7F8Xvray0k9o3xLqfpbsaOrqAexLJmGkRnW8EyrLahKrZbTVOZJoyNHpdjIXwTICQ0/qmrnSi5tkBM7X9xivuXv9ENmWTgQHmKM7ag5EavJUoQWMk9wgLyPHCw+AUXDJreM0i0+gEDZewCbWKVLwOH+JYVtImP6qNAe9l2N8C/B7z+c151maYz3GfTM9mOJamPwyzF8GOhB6KQ8cBROc8U4ZvSDk4BGAaIkh6QWH22sUb+25G8ZQXOS8NeQf5MdKoY0VrLvWIgUcbw1ng1EZ6TQbOp5oJKfTXVvTwCSBJf7+gzV+lSDtTL0wkrJ/l0sZ2Ih2VbjqiMKs4syB0iQ0AXCteknKIzBWcxZ8PbFKs84AvSDhOAqM5sfiWWs2OCz1wm8AUaPxqFhap6ijRucnoWN9uJKeuSlYTA9LB4MMzfGskyfzZxnE3oOjCF55x1gSudDXyBX5cR3lynhcepa0ndl98V9xx7p2PSrF7Zx815xoDdojWX28HC52rhnuiPe705hdN7Yl2AVr6FkODNlHECNAUfpu5ZPXB7IYfb2x8FSRHQjMZ18UNsOwXa4BvvFfPwxtFrHeApopkEuqXtI8lMr9Jb+1yGcHJhLDXgMRHL1M6PhkzBtUf1G5pXGnRPYhRer+5RkalruY8Pl6kPFhUf0WGynNXzglPAiPdx4vfGB6K7I0kMaHpBNBUsnZjU00HGIG9FggYc8nQMjdJzszp45hS2nLa3tKFaMDGUKiZrlwVFupP6dLKTLaRkqsCoEVBcsbIFch0mvK/5JzP9JCV3gqjiYnKHHcbI8l4GtPpCcK7ZDl8zZeq3n/yO2yeZFqJT7K1WRwA7/ApkyhSFIQywZTWhbMFdGLRhLfECZyiAN/RvRN637wr+3eIEqug6C4xlL/QA6nUTzK7ng4iyV7k+EQLLShQZR1NBYw053vkSGQCPN/UgRXp9J/K2otAmrdYe4RxDqyxAB9m4nJgtPC6UtFfljoKIU68GScGRzXTawvHCSNoT4PvSYKvLTJ7Ug+WQOYBuNL4Tbdz9eXQ6QkZ4ApIJmaZuZtF3vroTis6KAv/31/abBv3e14n9Fbtop5PkKVjfOf6u2XnAVGJgy/MoPO2/rqAIt0iDyR07SjcWstgjNuO3hxZsV5H3AjwC5donnKsYSeF9pGHxuuxejNmApeRhPnhxqv6HVfYIGLqWr/qMNAM57dlXmbJCNbG+G2c+7SSWxyhoPxqx8rj5D0dOKQHaTjboL6T1YqwbA5+S0Yrm/ZWVIr08O4c+pBsdFLB2L+za00XJ8hBBjSZY/hOUT9GZvq+hwtXETn6vtxr7qR8Sb7SIX/qFzzxRfoYWWv6c30loZMOQL1IuFf4EwtJsPyeYheKliLaHufB7xGUH0xeAWvUDVVwKqt9u3QHyJPqtSbK/KB+SgpNFTcU9ANsgfLwI7jDfKnWwsvYgsbmMPNxZYdUl47Nzb4rhJLQcxZbvyJ4A/NRDI9RrMiVM4AzIX8Re70jXmqYjKDDoFnu7+UKlpADREgnmavIYgNQEfNtEUQIDKXSF3FE452K93LCuoP+5OgU/dALgFDL8MY5mwz1NmgvVpNSfjZF4I26nPPvC95ncYAe1Uxz+bN9R6OPAoMtqAKzLIFDrlkidpYc62BgGf/uNPWBvPw3Acw7ysUDKwq99gIUAHLy1t0QRZJVMwsUsLFpkIMIV8Xx7YFrdnCOhhstZbj2tVwzQPckgU5fQOq8TFUyWVIVHyZQ1J+OZ+Rnd1IOaVoWFO10doasHDlTct2oQszoLEVhfzpaxj3fFhyXT/y+h0ua8lHukFc6Tu95hllKzepq16Dp3N8C5VEDL/QoZJTIXc0nXB1KA2Vk9LOYt1uQ+ELlWm/MiVMK3nTApWV+ooSWqYjp06UoGMlRzvzI1EZmPSTIVV05qjcwsEzxW/90rcUCIg/mnSPqxPG+77NP7GsaFtD2zJX8bkkSD2Y9F5bLmyIULYI55il3Wx46\"}"
+			},
+			"publicKey": "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEA64WzaN7N2bk2U+kHy1pF90K4YuA+Z2P9dPrvfHnDx8T026THucNq\nBRZWLvMT+NJbwTlkuZd8HBnKCLhwXtjpWNqWMoncteK1fUXmoXfKVOIharqkexC7\nPn0P9P4GWK3qDID/vvFsztAbDgigS9jtcPrThkivYwJF5R0n1s2ZketMY6MLyN07\nDUVOMPF+2d6HA3I1HvYp094aC+ksDH1VSVnjTPCQ4NfFY5C9owdoIXp7cXssX+mW\nhlqTNjYqMrqBHfg4eRiqvYKRdTPxyQrvNbEV0fZdTC9/mrBBUlzmKRRFXWQBHPz6\nepR7LpfbTHFjoMnSSDKRawVNER47B+YFVQIDAQAB\n-----END RSA PUBLIC KEY-----",
+			"createdTime": 1798555681385
+		},
+		"updatedTime": 1798555681385
+	},
+	"appMinVersion": "0.0.0"
+}

@@ -1,0 +1,47 @@
+{
+	"version": 3,
+	"e2ee": {
+		"value": true,
+		"updatedTime": 1798555553383
+	},
+	"activeMasterKeyId": {
+		"value": "4a861fd2b2d2459db4411ba066955915",
+		"updatedTime": 1798555553382
+	},
+	"masterKeys": [
+		{
+			"checksum": "",
+			"encryption_method": 8,
+			"content": "{\"salt\":\"Crr6h2tBkIij0UZcmarI2IczjJTz0GpEAXvYexjXTac=\",\"iv\":\"inMIW6Dt7968WYwb\",\"ct\":\"6iEGXML3EShU++spEkV2FpBiex1YHsst+VuXkhYzvbyu7I/z/lD84Wn2BMbpG61zA//Het8/ba5xGMtIBYrgL91htb1ZZeX5eojj7vcG9EJ//eIz2Xb7bBqKehfT0m2/aR4+u8lbwbVst/OB4XeHXF9O+lON4LqVCOp6bQd/Luh2uHP6e1nSQilcMUAnvHagMSv/9/N5r6vAdj+gK8yBErcA1QBv8AFbAnPUJX+5jrCLeLleiei//wNj6WVTFqGnc7RORv5f1f58zr+gLoBZIlegUTqWiPasSk4jeLGVfNTQmZzeYlhL7aW3DuYH++Bqgana7rkgaUEiXxpnfJ4e1FKskakjKKXNH5/Xw0YRu5I=\"}",
+			"created_time": 1798555553380,
+			"updated_time": 1798555558397,
+			"source_application": "net.cozic.joplin-cli",
+			"hasBeenUsed": true,
+			"id": "4a861fd2b2d2459db4411ba066955915"
+		}
+	],
+	"noteLockKey": null,
+	"syncMigrationId": "",
+	"ppk": {
+		"value": {
+			"id": "OD2WZINDTcnTApAeXtdWMe",
+			"keySize": 2048,
+			"privateKey": {
+				"encryptionMethod": 4,
+				"ciphertext": "{\"iv\":\"BWOPgssu9ZBR4K8qmhU1Dg==\",\"v\":1,\"iter\":10000,\"ks\":256,\"ts\":64,\"mode\":\"ccm\",\"adata\":\"\",\"cipher\":\"aes\",\"salt\":\"mdMXZnKjzX0=\",\"ct\":\"RSTe+6RTvVMFp8AqQCkugV6LI+eCrNjUVlaayxkKrBbe+5U6Z5z5PmFHy8RV7tW5/bN5iJhuf4qerkbzxm89csgmNi5SpcSsXbbD6RT84kNM6RVgsMSvEI3pU5er+9eCd+rFquYeg0aXWpbTiF2ru/DnadUwj4hi8xh/O7W33ITYv+vQnoSF3TGKK55zRkNCbbCId1Ypu2KjDuhC68p61nljSb+/q7lSPaXNcJsIXo3x8RdU6xUvb99VtLsojTHQRn9zKYmy8hSXEvaC5RTa8huldKupsZKT2nzfx9fFBxNGJqxWfBff2dFbQ+dijwI0PON5OvyKst4nafwwDrIOOnqja2pOny9WcpOrpD9sbuKnW13lbiyGCwcGCF6kjsMSOFq5Tvlbd+CLkQr75f2o8IVIh+9qbQInZd7N2e6uAPrC1lfWP9HLYDvyvMMVuj5MpnWIEno6kjgK7wvk/7RRX8k4H0x03tStF3eZqdCscZ1m45LIK3OjcTtY+BHnAM/NTyYD64D8RK1mDKdoKiMyEnXjCYanBESB0gEnF8oHKwRcD3nuTKXnVLjSsQ8rzK1742RfL+u8wGgjqdrYxC7pG3mc/Y9K85HqZniJgt3QBQ2doqN/gebtzJLfMiNZ2Fbs91dgPU/WJ5YjYkjVBs7se7qu3/7k6U/KVyJhmy080g+p2LcCCrswsUzxfAtofBWDp4Wt/yaRNE1MXfwy8dagocRhzufl5sioAdq+SuOII2neO3TZiUzuN3QtAz37E0TdZlJpwGVKU8XaQOPsgBJ/JFfMFaxGKPiP9sailb5u99/iWHa55wwD8iVXvEvHTmaq00FeVBeR4HGNKuFW1n+e5PRa2JT9LOoBGmk3k3PIPGJ4CdMXIWxy5uoWQKXJu78YbDhNC+4phGCa1RJosAH+MXyns2sqkn8LSRQdYkkqmXOHjh0s0zGCjpVaVln7LMUGnL7KiCYQLUXQPc6UQdUHxq+cD10tLsWCwnD6LKxAhmV+rM7Se1u6EJBc1xS4O0EV636iKy30VRhxemrJQNkLcGyaEYw/4ONUzwAAHPUg4j1JfxjMBmthv8rH9UZYiuINnQPhUPZLQESHZFRJ/icT5wUkqcgA5RTHZtLdfCAkxLRebQBzmnR3OSC4eWvL0LWcoDMiuWlXrkacD6Au7Ox/xnrgnXC0anWTXcuMmxGyTGNquzG1C/sf/HE4cE3mSGSq1F7BWA5uhBDbXdts1vsrapIUjMSHvsPS0gsLF0+uEvd97HKm9IV+m2ii9ACpe5pz3R0bi45wxDXhkxNsw6MVy1L9ocCSrnRGTWoSOKu+kCffdllBFLIqzxpSvf33YOT3BKM5DB/GkK3IzccU6+eBjP6kGHUNQjZR/up0JM3NaEufVBs4YDv1Iy1lNHAaRHDeZPCxnKkw5hYce6xukYHb3LokF2hO+ZJ4ncd3Qq6FcxlMI/FlAjdAA3C29QbKs3HNMSKYCtc1e2mZ3E+IaKc5CWhXyZst6cdsFjlpLDz2/M0WXWWWpWsNZk0Wzo4ujhUsySUFxBn/c9UFX5XpfB4boe63paWm+GjOfg30qU83QQn+DEWssyyEaeaKPeZfd7t7PRa/NfvIAUhXxtbH2h7FU9bElJAFJT1zGZcnhaVWJTgApTjcDEKPbYVo94GYDurWizxEyKQmA/JeikvF6xHOUtOZJLTl8zWm46yfbZ6wf2FzmIU2laxyBMuCDOZtKtH/HwLN4vzkIIbWYwgVy1KKukmNTBEi0X0grkcE9ut2rcWJiwaEyHaQGozptrOyREb8aVrHJf/O/iCOruspraJ5Zr6dMITsvgzUm0U32BAzBI0xuTYFBNQ07+JjAtgbw5RVziM9I3mz0o8VpimuvFqNbwIYHZH5BNUzuSokqo4A2RTmKy0Ypnrcritua5Tet5rSrOWbMIFFJ/977iLv6tFx5Gp04XS+lCRrj9+pTBGlXM3nH2bplNEX+PtBsGZ3LEHO/wK+OtTFPmOAY8vcoCif7PmB6ZAVoTywCW1gD85Fhne58BivUMrBdMXQgoTapPFhB2LMmU4M9CMKXldzsg1jBGzxv1B3UFIgMgGJShP88XAV5HLW0LaS+j3bZLA7YZcFM8O/wtA61pAyVFXnTk+BiOesL5AqOskh3yacf2sNpdALQLtKqyXfj/aFNbbJ19azg5oNTSRC5oVeSUSfsa+CgpRwIquU8kbUWFVEaiL9engQMWTMAxoOHZMW3gf3\"}"
+			},
+			"publicKey": "rsa-v2;{\"key_ops\":[\"encrypt\"],\"ext\":true,\"alg\":\"RSA-OAEP-256\",\"kty\":\"RSA\",\"n\":\"yuz-qQwf2aWRaA2t5Aup1A0zaktn173Wv3VR3KqaU6865KicTB8ICoLhH92D4OgZtj8hCp5TrxKfnKHIsE1NyO3IXzmLEpLsQoEZezmfdCIYt2HwMicGKFq7rFmCzQmNbUq4YO-DwGqDhVN63ZeePISxfhaRupRvhgBkNXLf84YJ0PDIGMMJlLTokv7tvmTeLLBwpmgFeFEV6pv-GPhNzv_Eb4BLjQO86aG1btlDUZxKN1lMeEXldFFx6EUes1Zuo1klJM6p0k0YkQnfKAVijQhbtWpK4cYt1NqIpdsoUImzQBKK2xm5GQ7tc0knfhiBk4SPySR9w-iT7pgseyp4ww\",\"e\":\"AQAB\"}",
+			"createdTime": 1798555558397
+		},
+		"updatedTime": 1798555558397
+	},
+	"appMinVersion": "3.7.0",
+	"revisionServiceEnabled": {
+		"value": true,
+		"updatedTime": 0
+	},
+	"revisionServiceTtlDays": {
+		"value": 90,
+		"updatedTime": 0
+	}
+}
