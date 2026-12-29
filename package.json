@@ -19,7 +19,7 @@
     "@milkdown/prose": "7.27.0",
     "@milkdown/utils": "7.27.0",
     "diff-match-patch": "1.0.5",
-    "sjcl": "1.0.8"
+    "sjcl": "1.0.9"
   },
   "devDependencies": {
     "@playwright/test": "1.66.1",
