@@ -33,11 +33,12 @@ test('creates a regular note that can be changed into a to-do', async ({ page, s
   await create.click();
   await page.locator('#note-title').fill('New task');
   await expect(page.locator('#note-is-todo')).not.toBeChecked();
-  await page.locator('#save-button').click();
+  await page.locator('#synchronise-button').click();
   const saved = () => [...server.items.values()].find(item => item.startsWith('New task\n\n'));
   await expect.poll(() => saved()).toContain('is_todo: 0');
+  await expect(page.locator('#sync-report')).toContainText('Created remote items: 1.');
   await page.locator('#note-is-todo').check();
-  await page.locator('#save-button').click();
+  await page.locator('#synchronise-button').click();
   await expect.poll(() => saved()).toContain('is_todo: 1');
 });
 
@@ -51,10 +52,8 @@ test('toggles search help beside the input while keeping syntax errors visible',
   await expect(helpButton).toHaveAttribute('aria-expanded', 'false');
   const inputBox = await input.boundingBox();
   const buttonBox = await helpButton.boundingBox();
-  const refreshBox = await page.locator('#refresh-button').boundingBox();
-  if (!inputBox || !buttonBox || !refreshBox) throw new Error('Search controls are not visible');
+  if (!inputBox || !buttonBox) throw new Error('Search controls are not visible');
   expect(buttonBox.width).toBe(32);
-  expect(buttonBox.width).toBeLessThan(refreshBox.width);
   expect(buttonBox.x).toBeGreaterThanOrEqual(inputBox.x + inputBox.width);
   expect(buttonBox.y).toBe(inputBox.y);
   await helpButton.focus();
@@ -593,7 +592,7 @@ test('explicitly saving after the rich-text warning applies the conversion and k
   await page.locator('#wysiwyg-mode-button').click();
   await expect.poll(() => warnings).toBe(2);
   expect(parseNote(server.items.get(`${noteId}.md`) ?? '').body).toBe(original);
-  await page.locator('#save-button').click();
+  await page.keyboard.press('ControlOrMeta+s');
   await expect.poll(() => parseNote(server.items.get(`${noteId}.md`) ?? '').body).not.toBe(original);
   const saved = parseNote(server.items.get(`${noteId}.md`) ?? '').body;
   expect(saved.trimEnd()).not.toBe(original);
@@ -613,7 +612,7 @@ test('saving in rich-text mode applies the conversion with warnings disabled', a
   page.on('dialog', dialog => { throw new Error(`Unexpected dialog: ${dialog.message()}`); });
   await page.locator('#notes-list').getByRole('button', { name: /Example note/ }).click();
   await expect(page.locator('#wysiwyg-editor .ProseMirror')).toBeVisible();
-  await page.locator('#save-button').click();
+  await page.keyboard.press('ControlOrMeta+s');
   await expect.poll(() => parseNote(server.items.get(`${noteId}.md`) ?? '').body).not.toBe(original);
 });
 
@@ -626,7 +625,7 @@ test('does not repeat a formatting-only warning after saving the converted Markd
   await page.locator('#notes-list').getByRole('button', { name: /Example note/ }).click();
   await expect(page.locator('#wysiwyg-editor .ProseMirror')).toBeVisible();
   expect(warnings).toBe(1);
-  await page.locator('#save-button').click();
+  await page.keyboard.press('ControlOrMeta+s');
   await expect.poll(() => parseNote(server.items.get(`${noteId}.md`) ?? '').body.trimEnd()).not.toBe(original);
   await page.locator('#markdown-mode-button').click();
   await page.locator('#wysiwyg-mode-button').click();
@@ -659,19 +658,107 @@ test('loads paginated items and preserves typing during a slow autosave', async 
   await expect(page.locator('#editor-status')).toHaveText('Saved on Joplin Server');
 });
 
+test('autosaves after three seconds without listing the library, then reports full sync changes', async ({ page, server }) => {
+  server.syncInfo.revisionServiceEnabled = { value: false };
+  server.items.set(`${secondNoteId}.md`, noteContent('To remove', 'Old note').replaceAll(noteId, secondNoteId));
+  const now = new Date();
+  await page.clock.install({ time: now });
+  await connect(page, server);
+  await openMarkdownNote(page);
+  await page.clock.pauseAt(new Date(now.getTime() + 60_000));
+  const initialLists = server.listCount;
+  await page.locator('#note-body').fill('Browser edit');
+  await page.clock.runFor(2999);
+  expect(server.items.get(`${noteId}.md`)).toContain('Original text');
+  await page.clock.runFor(1);
+  await expect(page.locator('#editor-status')).toHaveText('Saved on Joplin Server');
+  expect(server.items.get(`${noteId}.md`)).toContain('Browser edit');
+  expect(server.listCount).toBe(initialLists);
+
+  server.items.set(`${noteId}.md`, noteContent('Remote edit'));
+  server.items.set(`${thirdNoteId}.md`, noteContent('New body', 'New remote note').replaceAll(noteId, thirdNoteId));
+  server.items.delete(`${secondNoteId}.md`);
+  const sync = page.locator('.notebooks-panel').getByRole('button', { name: 'Synchronise' });
+  await sync.click();
+  const report = page.locator('#sync-report');
+  await expect(report).toContainText('Created local items: 1.');
+  await expect(report).toContainText('Updated local items: 1.');
+  await expect(report).toContainText('Deleted local items: 1.');
+  await expect(report).toContainText('Updated remote items: 1.');
+  await expect(report).toContainText('Fetched items: 3/3.');
+  await expect(report).toContainText('Completed:');
+  await expect(page.locator('#note-body')).toHaveValue('Remote edit');
+  await expect(page.locator('#notes-list')).toContainText('New remote note');
+  await expect(page.locator('#notes-list')).not.toContainText('Old note');
+  await sync.click();
+  await expect(report).toContainText('No changes.');
+});
+
+test('persists the autosave delay and allows disabling it without disabling Synchronise', async ({ page, server }) => {
+  const now = new Date();
+  await page.clock.install({ time: now });
+  await connect(page, server);
+  const settings = page.locator('#settings-button');
+  const delay = page.locator('#autosave-delay');
+  await settings.click();
+  await expect(delay).toHaveValue('3');
+  await delay.fill('1');
+  await page.getByRole('button', { name: 'Save settings' }).click();
+  await page.reload();
+  await settings.click();
+  await expect(delay).toHaveValue('1');
+  await page.locator('#settings-close').click();
+  await openMarkdownNote(page);
+  await page.clock.pauseAt(new Date(now.getTime() + 60_000));
+  await page.locator('#note-body').fill('Short delay');
+  await page.clock.runFor(999);
+  expect(server.items.get(`${noteId}.md`)).toContain('Original text');
+  await page.clock.runFor(1);
+  await expect.poll(() => server.items.get(`${noteId}.md`)).toContain('Short delay');
+  await settings.click();
+  await delay.fill('0');
+  await page.getByRole('button', { name: 'Save settings' }).click();
+  await page.locator('#note-body').fill('Autosave is off');
+  await page.clock.runFor(5000);
+  expect(server.items.get(`${noteId}.md`)).toContain('Short delay');
+  await page.locator('#synchronise-button').click();
+  await expect(page.locator('#sync-report')).toContainText('Completed:');
+  expect(server.items.get(`${noteId}.md`)).toContain('Autosave is off');
+});
+
+test('hides the last changed timestamp without hiding to-do details', async ({ page, server }) => {
+  server.items.set(`${noteId}.md`, noteContent('A task').replace('is_todo: 0', 'is_todo: 1').replace('todo_due: 0', 'todo_due: 1735689600000'));
+  await connect(page, server);
+  const meta = page.locator('#notes-list .note-row-meta');
+  await expect(meta).toHaveText(/^To-do · Due .+ · .+$/);
+  const settings = page.locator('#settings-button');
+  const timestamp = page.getByLabel('Show last changed timestamp in the note list');
+  await settings.click();
+  await expect(timestamp).toBeChecked();
+  await timestamp.uncheck();
+  await page.getByRole('button', { name: 'Save settings' }).click();
+  await expect(meta).toHaveText(/^To-do · Due (?!.* · ).+$/);
+  await page.reload();
+  await expect(meta).toHaveText(/^To-do · Due (?!.* · ).+$/);
+  await settings.click();
+  await timestamp.check();
+  await page.getByRole('button', { name: 'Save settings' }).click();
+  await expect(meta).toHaveText(/^To-do · Due .+ · .+$/);
+});
+
 test('retains the draft on conflict and requires an explicit save after rebase', async ({ page, server }) => {
   await connect(page, server);
   await openMarkdownNote(page);
   await page.locator('#note-body').fill('My draft');
   server.items.set(`${noteId}.md`, noteContent('Remote edit'));
-  await page.locator('#save-button').click();
+  await page.locator('#synchronise-button').click();
   await expect(page.locator('#conflict-dialog')).toBeVisible();
   await expect(page.locator('#conflict-draft')).toHaveValue(/My draft/);
   await expect(page.locator('#conflict-server')).toHaveValue(/Remote edit/);
   await page.locator('#conflict-rebase').click();
-  await expect(page.locator('#editor-status')).toContainText('save manually');
+  await expect(page.locator('#editor-status')).toContainText('use Synchronise to save');
   expect(server.items.get(`${noteId}.md`)).toContain('Remote edit');
-  await page.locator('#save-button').click();
+  await page.locator('#synchronise-button').click();
   await expect.poll(() => server.items.get(`${noteId}.md`)).toContain('My draft');
   expect([...server.items.values()].some(value => value.includes('type_: 13'))).toBe(true);
 });
@@ -681,12 +768,12 @@ test('a failed write keeps the draft and pauses autosave', async ({ page, server
   await openMarkdownNote(page);
   server.failNextNoteWrite = true;
   await page.locator('#note-body').fill('Unsaved draft');
-  await page.locator('#save-button').click();
+  await page.locator('#synchronise-button').click();
   await expect(page.locator('#status-message')).toContainText('Simulated write failure');
-  await expect(page.locator('#editor-status')).toContainText('save manually');
+  await expect(page.locator('#editor-status')).toContainText('use Synchronise to save');
   expect(server.items.get(`${noteId}.md`)).toContain('Original text');
   await expect(page.locator('#note-body')).toHaveValue('Unsaved draft');
-  await page.locator('#save-button').click();
+  await page.locator('#synchronise-button').click();
   await expect.poll(() => server.items.get(`${noteId}.md`)).toContain('Unsaved draft');
 });
 
@@ -695,9 +782,9 @@ test('a permission error does not discard an otherwise valid session', async ({ 
   await openMarkdownNote(page);
   server.forbidNextNoteWrite = true;
   await page.locator('#note-body').fill('Retry this draft');
-  await page.locator('#save-button').click();
+  await page.locator('#synchronise-button').click();
   await expect(page.locator('#status-message')).toContainText('Uploading content is disabled');
-  await page.locator('#save-button').click();
+  await page.locator('#synchronise-button').click();
   await expect.poll(() => server.items.get(`${noteId}.md`)).toContain('Retry this draft');
 });
 
@@ -706,7 +793,7 @@ test('does not create revisions when Joplin history is disabled', async ({ page,
   await connect(page, server);
   await openMarkdownNote(page);
   await page.locator('#note-body').fill('Edited text');
-  await page.locator('#save-button').click();
+  await page.locator('#synchronise-button').click();
   await expect.poll(() => server.items.get(`${noteId}.md`)).toContain('Edited text');
   expect([...server.items.values()].some(value => value.includes('type_: 13'))).toBe(false);
 });
@@ -753,7 +840,7 @@ test('disables writes if the sync configuration changes after connecting', async
   await openMarkdownNote(page);
   await page.locator('#note-body').fill('Protected draft');
   server.syncInfo.appMinVersion = '4.0.0';
-  await page.locator('#save-button').click();
+  await page.locator('#synchronise-button').click();
   await expect(page.locator('#read-only-warning')).toBeVisible();
   await expect(page.locator('#status-message')).toContainText('Changes are disabled');
   expect(server.items.get(`${noteId}.md`)).toContain('Original text');
@@ -763,17 +850,17 @@ test('restoring history keeps it as an unsaved draft until manual save', async (
   await connect(page, server);
   await openMarkdownNote(page);
   await page.locator('#note-body').fill('Edited text');
-  await page.locator('#save-button').click();
+  await page.locator('#synchronise-button').click();
   await expect.poll(() => server.items.get(`${noteId}.md`)).toContain('Edited text');
   await page.locator('#editor-actions summary').click();
   await page.locator('#history-button').click();
   await expect(page.locator('#history-preview')).toHaveValue(/Original text/);
   await page.locator('#history-restore').click();
   await expect(page.locator('#note-body')).toHaveValue('Original text');
-  await expect(page.locator('#editor-status')).toContainText('save manually');
+  await expect(page.locator('#editor-status')).toContainText('use Synchronise to save');
   await page.waitForTimeout(3500);
   expect(server.items.get(`${noteId}.md`)).toContain('Edited text');
-  await page.locator('#save-button').click();
+  await page.locator('#synchronise-button').click();
   await expect.poll(() => server.items.get(`${noteId}.md`)).toContain('Original text');
 });
 
@@ -787,6 +874,10 @@ test('mobile panes keep navigation and editor actions usable', async ({ page, se
     return document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2) !== element;
   });
   expect(overlaps).toBe(false);
+  const sync = page.getByRole('button', { name: 'Synchronise', exact: true });
+  await expect(sync).toBeInViewport();
+  await sync.click();
+  await expect(page.locator('#sync-report')).toContainText('Completed:');
   await page.getByRole('button', { name: 'Notes', exact: true }).click();
   await page.locator('#notes-list').getByRole('button', { name: /Example note/ }).click();
   await expect(page.locator('#note-title')).toBeVisible();

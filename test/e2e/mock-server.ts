@@ -32,6 +32,7 @@ export class MockJoplinServer {
   forbidNextNoteWrite = false;
   repeatCursor = false;
   loginCount = 0;
+  listCount = 0;
   userId = 'test-user';
   failSync = false;
   url = '';
@@ -83,6 +84,7 @@ export class MockJoplinServer {
       return respond(200, JSON.stringify(this.syncInfo));
     }
     if (url.pathname === '/api/items/root:/:/children') {
+      this.listCount++;
       const entries = [...this.items.keys()].sort();
       const offset = Number(url.searchParams.get('cursor') ?? 0);
       const names = entries.slice(offset, offset + 1);

@@ -66,7 +66,12 @@ type NoteTag = { name: string; id: string; noteId: string; tagId: string; encryp
 type Resource = {
   name: string; id: string; title: string; mime: string; encrypted: boolean; blobEncrypted: boolean; size: number; version: string;
 };
-type Library = { notes: ListedNote[]; notebooks: Notebook[]; deletedNotebooks: Notebook[]; tags: Tag[]; noteTags: NoteTag[]; resources: Resource[]; revisions: string[]; rawItems: { name: string; serialized: string }[] };
+type Library = { notes: ListedNote[]; notebooks: Notebook[]; deletedNotebooks: Notebook[]; tags: Tag[]; noteTags: NoteTag[]; resources: Resource[]; revisions: string[]; rawItems: { name: string; serialized: string }[]; wireItems: Map<string, string> };
+type ItemChanges = { created: number; updated: number; deleted: number };
+
+function emptyChanges(): ItemChanges {
+  return { created: 0, updated: 0, deleted: 0 };
+}
 
 function noteUnavailable(note: ParsedNote | null): boolean {
   return Boolean(note && (note.encrypted || note.locked));
@@ -97,6 +102,9 @@ class JoplinApi {
   // Sync configuration that writes were enabled for; decides whether new data is encrypted.
   public config: SyncConfig | null = null;
   private sharedFolderIds = new Set<string>();
+  private syncSnapshot = new Map<string, string>();
+  private knownItems = new Set<string>();
+  private remoteChanges = new Map<string, keyof ItemChanges>();
 
   public constructor(private readonly baseUrl: string, private session: Session | null = null) {
     if (session) this.keys = new KeyStore(this.accountKey());
@@ -169,6 +177,7 @@ class JoplinApi {
     const resources: Resource[] = [];
     const revisions: string[] = [];
     const rawItems: { name: string; serialized: string }[] = [];
+    const wireItems = new Map<string, string>();
     const sharedFolderIds = new Set<string>();
 
     const listChildren = async (): Promise<ServerItem[]> => {
@@ -189,7 +198,7 @@ class JoplinApi {
           throw new Error('Joplin Server returned another page without a pagination cursor.');
         }
         if (cursor) {
-          if (seenCursors.has(cursor)) throw new Error('Joplin Server repeated a pagination cursor. Refresh stopped.');
+          if (seenCursors.has(cursor)) throw new Error('Joplin Server repeated a pagination cursor. Synchronisation stopped.');
           seenCursors.add(cursor);
         }
       } while (cursor);
@@ -202,18 +211,21 @@ class JoplinApi {
       const batch = itemFiles.slice(index, index + 16);
       const parsedItems = await Promise.all(
         batch.map(async item => {
-          const serialized = await this.getNote(item.name);
+          const wire = await this.getItemText(item.name);
+          const serialized = await this.decryptNote(wire);
           const type = getItemType(serialized);
           return {
             name: item.name,
             item: [1, 2, 4, 5, 6].includes(type) ? parseNote(serialized) : null,
             serialized,
+            wire,
           };
         }),
       );
 
-      for (const { name, item, serialized } of parsedItems) {
+      for (const { name, item, serialized, wire } of parsedItems) {
         rawItems.push({ name, serialized });
+        wireItems.set(name, wire);
         if (item?.type === 2 && metadataValue(item.metadata, 'share_id')) sharedFolderIds.add(item.id);
         if (getItemType(serialized) === 13) revisions.push(serialized);
         if (!item) continue;
@@ -248,6 +260,7 @@ class JoplinApi {
       }
     }
     this.sharedFolderIds = sharedFolderIds;
+    this.knownItems = new Set(wireItems.keys());
 
     return {
       notes: notes.sort((a, b) => a.name.localeCompare(b.name)),
@@ -258,11 +271,37 @@ class JoplinApi {
       resources,
       revisions,
       rawItems,
+      wireItems,
     };
   }
 
+  public finishSync(items: Map<string, string>, initial = false): { local: ItemChanges; remote: ItemChanges } {
+    const local = emptyChanges();
+    if (!initial) {
+      for (const [name, content] of items) {
+        if (!this.syncSnapshot.has(name)) local.created++;
+        else if (this.syncSnapshot.get(name) !== content) local.updated++;
+      }
+      for (const name of this.syncSnapshot.keys()) if (!items.has(name)) local.deleted++;
+    }
+    this.syncSnapshot = items;
+    const remote = emptyChanges();
+    for (const change of this.remoteChanges.values()) remote[change]++;
+    this.remoteChanges.clear();
+    return { local, remote };
+  }
+
   public async getNote(name: string): Promise<string> {
-    const serialized = await this.requestText(this.url(`api/items/root:/${encodeItemName(name)}:/content`));
+    const text = await this.getItemText(name);
+    this.knownItems.add(name);
+    return this.decryptNote(text);
+  }
+
+  private getItemText(name: string): Promise<string> {
+    return this.requestText(this.url(`api/items/root:/${encodeItemName(name)}:/content`));
+  }
+
+  private async decryptNote(serialized: string): Promise<string> {
     const keys = this.keys;
     if (!keys?.unlocked || !serialized.includes('encryption_applied: 1')) return serialized;
     try {
@@ -291,6 +330,10 @@ class JoplinApi {
       content = await this.encrypt(key => encryptItem(content, key.id, key.loaded));
     }
     await this.upload(name, new Blob([content], { type: 'text/plain;charset=utf-8' }));
+    const previous = this.remoteChanges.get(name);
+    this.remoteChanges.set(name, previous === 'created' || (!previous && !this.knownItems.has(name)) ? 'created' : 'updated');
+    this.knownItems.add(name);
+    this.syncSnapshot.set(name, content);
   }
 
   public async saveFile(name: string, content: Blob): Promise<void> {
@@ -300,6 +343,7 @@ class JoplinApi {
       content = new Blob([await this.encrypt(key => encryptBytes(bytes, key.id, key.loaded))], { type: 'text/plain' });
     }
     await this.upload(name, content);
+    this.remoteChanges.set(name, 'created');
   }
 
   private async encrypt(action: (key: { id: string; loaded: LoadedKey }) => Promise<string>): Promise<string> {
@@ -322,6 +366,10 @@ class JoplinApi {
 
   public async deleteItem(name: string): Promise<void> {
     await this.request(this.url(`api/items/root:/${encodeItemName(name)}:`), { method: 'DELETE' });
+    this.syncSnapshot.delete(name);
+    this.knownItems.delete(name);
+    if (this.remoteChanges.get(name) === 'created') this.remoteChanges.delete(name);
+    else this.remoteChanges.set(name, 'deleted');
   }
 
   public async getSyncConfig(): Promise<SyncConfig> {
@@ -485,6 +533,8 @@ const unlockPersist = byId<HTMLInputElement>('unlock-persist');
 const unlockError = byId<HTMLElement>('unlock-error');
 const settingsDialog = byId<HTMLDialogElement>('settings-dialog');
 const settingsForm = byId<HTMLFormElement>('settings-form');
+const autosaveDelayInput = byId<HTMLInputElement>('autosave-delay');
+const noteTimestampSetting = byId<HTMLInputElement>('note-timestamp-setting');
 const themePreferenceInput = byId<HTMLSelectElement>('theme-preference');
 const reopenPreferenceInput = byId<HTMLSelectElement>('reopen-preference');
 const wysiwygWarningSetting = byId<HTMLInputElement>('wysiwyg-warning-setting');
@@ -522,7 +572,6 @@ const deleteDividerButton = byId<HTMLButtonElement>('delete-divider-button');
 const markdownModeButton = byId<HTMLButtonElement>('markdown-mode-button');
 const wysiwygModeButton = byId<HTMLButtonElement>('wysiwyg-mode-button');
 const editorModeWarning = byId<HTMLElement>('editor-mode-warning');
-const saveButton = byId<HTMLButtonElement>('save-button');
 const editorStatus = byId<HTMLElement>('editor-status');
 const encryptionWarning = byId<HTMLElement>('encryption-warning');
 const statusMessage = byId<HTMLElement>('status-message');
@@ -532,7 +581,9 @@ const searchHint = byId<HTMLElement>('search-hint');
 const searchError = byId<HTMLElement>('search-error');
 const noteSort = byId<HTMLSelectElement>('note-sort');
 const includeSubnotebooks = byId<HTMLInputElement>('include-subnotebooks');
-const refreshButton = byId<HTMLButtonElement>('refresh-button');
+const synchroniseButton = byId<HTMLButtonElement>('synchronise-button');
+const syncDetails = byId<HTMLDetailsElement>('sync-details');
+const syncReport = byId<HTMLElement>('sync-report');
 const newNotebookButton = byId<HTMLButtonElement>('new-notebook-button');
 const editNotebookButton = byId<HTMLButtonElement>('edit-notebook-button');
 const deleteNotebookButton = byId<HTMLButtonElement>('delete-notebook-button');
@@ -622,6 +673,12 @@ let statusTimer = 0;
 let showingTrash = false;
 let newNoteParentId = rootNotebookId;
 let autosaveTimer = 0;
+const defaultAutosaveDelay = 3;
+const maxAutosaveDelay = Math.floor(2147483647 / 1000);
+const autosaveDelayStorageKey = 'sloplin:autosave-delay';
+let autosaveDelay = defaultAutosaveDelay;
+const noteTimestampStorageKey = 'sloplin:show-note-timestamp';
+let showNoteTimestamp = true;
 let autosaveBlocked = false;
 let autosaveSuppressed = false;
 let historyRetentionDays = 0;
@@ -650,7 +707,7 @@ function emptyLastLocation(): LastLocation {
 
 function scheduleAutosave(): void {
   window.clearTimeout(autosaveTimer);
-  if (!api || !writesAllowed || noteForm.hidden || autosaveBlocked || autosaveSuppressed ||
+  if (!autosaveDelay || !api || !writesAllowed || noteForm.hidden || autosaveBlocked || autosaveSuppressed ||
       noteUnavailable(selectedNote) || selectedNote?.deleted || !hasUnsavedChanges() || !noteTitle.value.trim()) return;
   autosaveTimer = window.setTimeout(() => {
     if (busy || document.querySelector('dialog[open]')) {
@@ -658,7 +715,11 @@ function scheduleAutosave(): void {
       return;
     }
     void saveCurrentNote(true);
-  }, 3000);
+  }, autosaveDelay * 1000);
+}
+
+function validAutosaveDelay(value: number): boolean {
+  return Number.isInteger(value) && value >= 0 && value <= maxAutosaveDelay;
 }
 
 function showMobilePane(pane: 'notebooks' | 'notes' | 'editor'): void {
@@ -742,12 +803,30 @@ try {
   showStatus(`Could not load reopen setting: ${error instanceof Error ? error.message : String(error)}`, true);
 }
 
+try {
+  const stored = localStorage.getItem(autosaveDelayStorageKey);
+  if (stored !== null) {
+    const delay = Number(stored);
+    if (!stored.trim() || !validAutosaveDelay(delay)) throw new Error('Invalid saved autosave delay.');
+    autosaveDelay = delay;
+  }
+} catch (error) {
+  showStatus(`Could not load autosave settings: ${error instanceof Error ? error.message : String(error)}`, true);
+}
+
+try {
+  const stored = localStorage.getItem(noteTimestampStorageKey);
+  if (stored !== null && stored !== 'true' && stored !== 'false') throw new Error('Invalid saved timestamp preference.');
+  showNoteTimestamp = stored !== 'false';
+} catch (error) {
+  showStatus(`Could not load the note timestamp setting: ${error instanceof Error ? error.message : String(error)}`, true);
+}
+
 function setBusy(value: boolean): void {
   busy = value;
   const readOnly = Boolean(!writesAllowed || noteUnavailable(selectedNote) || selectedNote?.deleted);
   const editorBusy = value && !autosaving;
   connectButton.disabled = value;
-  saveButton.disabled = value || readOnly || !writesAllowed;
   newNoteButton.disabled = value || !writesAllowed;
   disconnectButton.disabled = value;
   settingsButton.disabled = value;
@@ -760,7 +839,7 @@ function setBusy(value: boolean): void {
   wysiwygModeButton.disabled = value || noteUnavailable(selectedNote);
   wysiwygHost.inert = editorBusy || readOnly;
   wysiwygToolbar.inert = editorBusy || readOnly;
-  refreshButton.disabled = value;
+  synchroniseButton.disabled = value;
   newNotebookButton.disabled = value || !writesAllowed;
   const notebook = notebooks.find(item => item.id === selectedNotebookId);
   editNotebookButton.disabled = value || !writesAllowed || !notebook || notebook.encrypted;
@@ -1122,8 +1201,9 @@ function renderNotes(): void {
     meta.textContent = note.jop_encryption_applied ? 'Encrypted or locked'
       : [note.todo ? note.completed ? 'Completed' : 'To-do' : '',
         note.due ? `Due ${new Date(note.due).toLocaleString()}` : '',
-        note.updated ? new Date(note.updated).toLocaleString() : ''].filter(Boolean).join(' · ');
-    button.append(title, meta);
+        showNoteTimestamp && note.updated ? new Date(note.updated).toLocaleString() : ''].filter(Boolean).join(' · ');
+    button.append(title);
+    if (meta.textContent) button.append(meta);
     if (selectionMode || selectedNames.size > 1) {
       const checkbox = document.createElement('input');
       checkbox.type = 'checkbox';
@@ -1189,12 +1269,10 @@ function showEditor(): void {
   editorEmpty.hidden = true;
   noteForm.hidden = false;
   encryptionWarning.hidden = !noteUnavailable(selectedNote);
-  saveButton.textContent = creatingNote ? 'Create note' : 'Save note';
   restoreNoteButton.hidden = !selectedNote?.deleted;
   permanentDeleteNoteButton.hidden = !selectedNote?.deleted;
   deleteNoteButton.hidden = Boolean(selectedNote?.deleted) || creatingNote;
   moveNoteButton.hidden = Boolean(selectedNote?.deleted) || creatingNote;
-  saveButton.hidden = Boolean(selectedNote?.deleted);
   setBusy(busy);
 }
 
@@ -1225,7 +1303,7 @@ function updateEditorStatus(): void {
 
   const changed = hasUnsavedChanges();
   editorStatus.textContent = changed
-    ? autosaveBlocked || autosaveSuppressed ? 'Unsaved changes · save manually' : 'Unsaved changes'
+    ? autosaveBlocked || autosaveSuppressed || !autosaveDelay ? 'Unsaved changes · use Synchronise to save' : 'Unsaved changes'
     : 'Saved on Joplin Server';
   scheduleAutosave();
 }
@@ -1406,25 +1484,14 @@ async function selectNote(name: string, restoring = false): Promise<void> {
   editorStatus.textContent = 'Loading note…';
 
   try {
-    const serialized = await api.getNote(name);
-    await switchEditorMode('markdown');
-    selectedNote = parseNote(serialized);
+    const note = parseNote(await api.getNote(name));
     selectedName = name;
     rememberNote();
     selectedNames.clear();
     selectedNames.add(name);
     selectionAnchor = name;
-    creatingNote = false;
-    autosaveBlocked = false;
-    autosaveSuppressed = false;
-    noteTitle.value = noteUnavailable(selectedNote) ? 'Encrypted or locked note' : selectedNote.title;
-    noteBody.value = noteUnavailable(selectedNote) ? '' : selectedNote.body;
-    loadNoteProperties();
-    editorStatus.textContent = noteUnavailable(selectedNote) ? 'Encrypted or locked on Joplin Server' : 'Saved on Joplin Server';
-    showEditor();
+    await loadNoteInEditor(note);
     renderNotes();
-    if (!noteUnavailable(selectedNote)) await useWysiwygByDefault();
-    renderAttachments();
     showMobilePane('editor');
   } catch (error) {
     editorStatus.textContent = 'Could not load note';
@@ -1432,6 +1499,21 @@ async function selectNote(name: string, restoring = false): Promise<void> {
   } finally {
     if (!wasBusy) setBusy(false);
   }
+}
+
+async function loadNoteInEditor(note: ParsedNote, useRichText = true): Promise<void> {
+  await switchEditorMode('markdown');
+  selectedNote = note;
+  creatingNote = false;
+  autosaveBlocked = false;
+  autosaveSuppressed = false;
+  noteTitle.value = noteUnavailable(note) ? 'Encrypted or locked note' : note.title;
+  noteBody.value = noteUnavailable(note) ? '' : note.body;
+  loadNoteProperties();
+  editorStatus.textContent = noteUnavailable(note) ? 'Encrypted or locked on Joplin Server' : 'Saved on Joplin Server';
+  showEditor();
+  if (useRichText && !noteUnavailable(note)) await useWysiwygByDefault();
+  renderAttachments();
 }
 
 async function startNewNote(): Promise<void> {
@@ -1466,8 +1548,8 @@ async function startNewNote(): Promise<void> {
   }
 }
 
-async function refreshItems(): Promise<void> {
-  if (!api) return;
+async function refreshItems(): Promise<Map<string, string>> {
+  if (!api) throw new Error('Not connected to Joplin Server.');
   const items = await api.listItems();
   noteSnapshots = new Map(items.rawItems.map(item => [item.name, item.serialized]));
   notes = items.notes;
@@ -1488,6 +1570,7 @@ async function refreshItems(): Promise<void> {
     await showEmptyEditor();
     renderNotes();
   }
+  return items.wireItems;
 }
 
 function parseServerUrl(rawUrl: string): URL {
@@ -1515,7 +1598,7 @@ async function finishConnection(): Promise<void> {
   }
   updateWritesAllowed(sync);
   revisionServiceEnabled = sync.revisionServiceEnabled;
-  await refreshItems();
+  api.finishSync(await refreshItems(), true);
 }
 
 function showConnected(): void {
@@ -1909,6 +1992,9 @@ disconnectButton.addEventListener('click', async () => {
   api = null;
   writesAllowed = false;
   unlockDialog.close();
+  syncDetails.hidden = true;
+  syncDetails.open = true;
+  syncReport.replaceChildren();
   notes = [];
   noteSnapshots.clear();
   selectedNames.clear();
@@ -1988,7 +2074,7 @@ conflictRebase.addEventListener('click', () => {
     autosaveBlocked = true;
     updateEditorStatus();
     conflictDialog.close();
-    showStatus('Draft preserved. Save manually to replace the server version.');
+    showStatus('Draft preserved. Use Synchronise to replace the server version.');
   });
 });
 
@@ -2087,6 +2173,8 @@ async function cleanHistory(manual: boolean): Promise<void> {
 settingsButton.addEventListener('click', () => {
   if (busy) return;
   historyRetention.value = String(historyRetentionDays);
+  autosaveDelayInput.value = String(autosaveDelay);
+  noteTimestampSetting.checked = showNoteTimestamp;
   themePreferenceInput.value = themePreference;
   reopenPreferenceInput.value = reopenPreference;
   wysiwygWarningSetting.checked = showWysiwygWarning;
@@ -2097,6 +2185,7 @@ settingsForm.addEventListener('submit', event => {
   event.preventDefault();
   if (!api || busy) return;
   const days = Number(historyRetention.value);
+  const delay = autosaveDelayInput.valueAsNumber;
   const theme = themePreferenceInput.value;
   const reopen = reopenPreferenceInput.value;
   if (theme !== 'auto' && theme !== 'light' && theme !== 'dark') {
@@ -2111,6 +2200,10 @@ settingsForm.addEventListener('submit', event => {
     showStatus('Enter a whole number between 0 and 36500 days.', true);
     return;
   }
+  if (!validAutosaveDelay(delay)) {
+    showStatus(`Enter a whole number between 0 and ${maxAutosaveDelay} seconds for autosave.`, true);
+    return;
+  }
   if (days > 0 && days !== historyRetentionDays &&
       !window.confirm('History older than this period will be permanently deleted while the app is open. Close other Joplin clients during cleanup. Enable this setting?')) return;
   try {
@@ -2119,12 +2212,18 @@ settingsForm.addEventListener('submit', event => {
     localStorage.setItem(wysiwygWarningStorageKey, String(wysiwygWarningSetting.checked));
     writeLastLocation(reopen);
     localStorage.setItem(reopenPreferenceStorageKey, reopen);
+    localStorage.setItem(autosaveDelayStorageKey, String(delay));
+    localStorage.setItem(noteTimestampStorageKey, String(noteTimestampSetting.checked));
     historyRetentionDays = days;
+    autosaveDelay = delay;
+    showNoteTimestamp = noteTimestampSetting.checked;
     themePreference = theme;
     reopenPreference = reopen;
     showWysiwygWarning = wysiwygWarningSetting.checked;
     applyTheme();
     settingsDialog.close();
+    renderNotes();
+    if (!noteForm.hidden) updateEditorStatus();
     scheduleHistoryCleanup(30000);
     setBusy(false);
     showStatus('Settings saved in this browser.');
@@ -2269,7 +2368,7 @@ itemDialogForm.addEventListener('submit', event => {
         const original = parseNote(await api.getNote(notebook.name));
         if (original.encrypted || original.deleted) throw new Error('This notebook cannot be edited.');
         if (original.title !== notebook.title || original.parentId !== notebook.parent_id) {
-          throw new Error('This notebook changed on the server. Refresh before editing it.');
+          throw new Error('This notebook changed on the server. Synchronise before editing it.');
         }
         const metadata = setMetadata(original.metadata, 'parent_id', parentId);
         await api.saveNote(notebook.name, serializeEditedNote({ ...original, metadata }, title, original.body));
@@ -2305,7 +2404,7 @@ deleteNotebookButton.addEventListener('click', () => {
     const original = parseNote(await api.getNote(notebook.name));
     if (original.encrypted || original.deleted) throw new Error('This notebook cannot be deleted.');
     if (original.title !== notebook.title || original.parentId !== notebook.parent_id) {
-      throw new Error('This notebook changed on the server. Refresh before deleting it.');
+      throw new Error('This notebook changed on the server. Synchronise before deleting it.');
     }
     const metadata = setMetadata(original.metadata, 'deleted_time', String(Date.now()));
     await api.saveNote(notebook.name, serializeEditedNote({ ...original, metadata }, original.title, original.body));
@@ -2390,7 +2489,7 @@ permanentDeleteNoteButton.addEventListener('click', () => {
     try {
       for (const name of related) await api.deleteItem(name);
     } catch (error) {
-      throw new Error(`The note was deleted, but related history or tags may remain. Refresh before retrying cleanup. ${String(error)}`);
+      throw new Error(`The note was deleted, but related history or tags may remain. Synchronise before retrying cleanup. ${String(error)}`);
     } finally {
       await refreshItems();
     }
@@ -2474,7 +2573,7 @@ historyRestore.addEventListener('click', () => {
     historyDialog.close();
     if (wasWysiwyg) await useWysiwygByDefault();
     showMobilePane('editor');
-    showStatus('History restored to the editor. Save the note to apply it.');
+    showStatus('History restored to the editor. Use Synchronise to apply it.');
   });
 });
 noteSearch.addEventListener('input', renderNotes);
@@ -2484,7 +2583,59 @@ searchHelpButton.addEventListener('click', () => {
 });
 noteSort.addEventListener('change', renderNotes);
 includeSubnotebooks.addEventListener('change', renderNotes);
-refreshButton.addEventListener('click', () => void runOperation(refreshItems));
+synchroniseButton.addEventListener('click', () => {
+  if (!api || busy) return;
+  const client = api;
+  const start = performance.now();
+  syncDetails.hidden = false;
+  syncReport.textContent = 'Synchronising…';
+  synchroniseButton.textContent = 'Synchronising…';
+  void (async () => {
+    try {
+      if (hasUnsavedChanges()) {
+        await saveCurrentNote(false);
+        if (hasUnsavedChanges()) {
+          syncReport.textContent = 'Synchronisation stopped: the draft was not saved.';
+          return;
+        }
+      }
+      await runOperation(async () => {
+        try {
+          const wireItems = await refreshItems();
+          const serialized = selectedName && noteSnapshots.get(selectedName);
+          if (serialized && selectedNote) {
+            const note = parseNote(serialized);
+            if (note.title !== selectedNote.title || note.body !== selectedNote.body || note.metadata !== selectedNote.metadata) {
+              await loadNoteInEditor(note, editorMode === 'wysiwyg');
+            } else {
+              renderAttachments();
+            }
+          }
+          const changes = client.finishSync(wireItems);
+          const lines: string[] = [];
+          for (const [location, counts] of Object.entries(changes)) {
+            if (counts.created) lines.push(`Created ${location} items: ${counts.created}.`);
+            if (counts.updated) lines.push(`Updated ${location} items: ${counts.updated}.`);
+            if (counts.deleted) lines.push(`Deleted ${location} items: ${counts.deleted}.`);
+          }
+          if (!lines.length) lines.push('No changes.');
+          lines.push(`Fetched items: ${wireItems.size}/${wireItems.size}.`);
+          lines.push(`Completed: ${new Date().toLocaleString()} (${Math.round(performance.now() - start)}ms)`);
+          syncReport.replaceChildren(...lines.map(line => {
+            const paragraph = document.createElement('p');
+            paragraph.textContent = line;
+            return paragraph;
+          }));
+        } catch (error) {
+          syncReport.textContent = 'Synchronisation failed.';
+          throw error;
+        }
+      });
+    } finally {
+      synchroniseButton.textContent = 'Synchronise';
+    }
+  })();
+});
 previousNoteButton.addEventListener('click', () => navigateNote(-1));
 nextNoteButton.addEventListener('click', () => navigateNote(1));
 
@@ -2597,7 +2748,7 @@ async function changeManagedTag(action: 'create' | 'rename' | 'delete'): Promise
         if (!tag) throw new Error('Select a tag.');
         const latest = current.tags.find(item => item.id === tag.id);
         if (!latest || latest.serialized !== tag.serialized) {
-          throw new Error('This tag changed on the server. Refresh before editing it.');
+          throw new Error('This tag changed on the server. Synchronise before editing it.');
         }
         if (action === 'delete') {
           if (current.noteTags.some(link => link.tagId === tag.id || (link.encrypted && !link.tagId))) {
@@ -2643,7 +2794,7 @@ function startSelectedAction(action: string): void {
   for (const note of selected) {
     const snapshot = noteSnapshots.get(note.name);
     if (snapshot === undefined) {
-      showStatus('A selected note is missing its server snapshot. Refresh and try again.', true);
+      showStatus('A selected note is missing its server snapshot. Synchronise and try again.', true);
       return;
     }
     targets.push({ note, snapshot, tagSnapshot: tagSignature(noteTags, note.jop_id) });
@@ -2731,13 +2882,13 @@ async function changeSelectedNotes(action: 'move' | 'trash' | 'restore' | 'add-t
       try {
         await assertWritable();
         const serialized = await client.getNote(target.note.name);
-        if (serialized !== target.snapshot) throw new Error('Note changed on the server; refresh and try again.');
+        if (serialized !== target.snapshot) throw new Error('Note changed on the server; synchronise and try again.');
         const note = parseNote(serialized);
         if (noteUnavailable(note) || note.deleted !== (action === 'restore')) throw new Error('Note is no longer available for this action.');
         if (action === 'add-tags' || action === 'remove-tags') {
           const current = tagState ??= await client.listItems();
           if (tagSignature(current.noteTags, note.id) !== target.tagSnapshot) {
-            throw new Error('Tags changed on the server; refresh and try again.');
+            throw new Error('Tags changed on the server; synchronise and try again.');
           }
           if (tagIds.some(id => !current.tags.some(tag => tag.id === id && !tag.encrypted))) {
             throw new Error('A selected tag is no longer available.');
@@ -2834,7 +2985,7 @@ tagsForm.addEventListener('submit', event => {
       await checkCurrentNote();
       const current = await api.listItems();
       if (tagSignature(current.noteTags, noteId) !== tagSnapshot) {
-        throw new Error('Tags changed on the server. Refresh and reopen the tag dialog.');
+        throw new Error('Tags changed on the server. Synchronise and reopen the tag dialog.');
       }
       if (title) {
         const existing = current.tags.find(tag => !tag.encrypted && tag.title.toLocaleLowerCase() === title.toLocaleLowerCase());
@@ -2859,7 +3010,7 @@ tagsForm.addEventListener('submit', event => {
       await refreshItems();
       showStatus('Tags updated.');
     } catch (error) {
-      throw new Error(`${error instanceof Error ? error.message : 'Could not update tags.'} Tag changes are not atomic; refresh before retrying.`);
+      throw new Error(`${error instanceof Error ? error.message : 'Could not update tags.'} Tag changes are not atomic; synchronise before retrying.`);
     } finally {
       tagsForm.inert = false;
     }
@@ -2879,7 +3030,7 @@ function resourceSignature(resource: Resource): string {
 async function getResourceUrl(id: string): Promise<string> {
   const resource = resources.find(item => item.id === id);
   const client = api;
-  if (!client || !resource) throw new Error('Attachment not found. Refresh the library and try again.');
+  if (!client || !resource) throw new Error('Attachment not found. Synchronise and try again.');
   if (resource.encrypted) throw new Error('This attachment is encrypted. Unlock encryption to open it.');
   if (resource.size > maxAttachmentSize) throw new Error('Attachments larger than 50 MiB cannot be opened by this prototype.');
   const existing = resourceUrls.get(id);
@@ -2980,8 +3131,8 @@ attachmentInput.addEventListener('change', () => {
     }
     renderAttachments();
     updateEditorStatus();
-    showStatus(autosaveBlocked || autosaveSuppressed
-      ? 'Attachment uploaded. Save the note to keep its reference.'
+    showStatus(autosaveBlocked || autosaveSuppressed || !autosaveDelay
+      ? 'Attachment uploaded. Use Synchronise to save its reference.'
       : 'Attachment uploaded. The note will autosave.');
   });
 });

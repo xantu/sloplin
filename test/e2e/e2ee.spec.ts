@@ -64,7 +64,7 @@ test('unlocks Joplin encrypted notes and attachments and only uploads encrypted 
   expect(readFileSync(file).toString('latin1')).toBe('\x00\x01\x02binary\xff\xfe attachment');
 
   await page.locator('#note-body').fill('Edited in the browser');
-  await page.locator('#save-button').click();
+  await page.locator('#synchronise-button').click();
   await expect(page.locator('#editor-status')).toContainText('Saved');
 
   const changed = [...server.items].filter(([name, value]) => original.get(name) !== value);
@@ -127,7 +127,7 @@ test('disables writes when the encryption keys change after unlocking', async ({
   const before = server.items.get(noteName);
   (server.syncInfo.masterKeys as { updated_time: number }[])[0].updated_time++;
   await page.locator('#note-body').fill('Should not be saved');
-  await page.locator('#save-button').click();
+  await page.locator('#synchronise-button').click();
   await expect(page.locator('#status-message')).toContainText('Changes are disabled');
   await expect(page.locator('#read-only-warning')).toBeVisible();
   expect(server.items.get(noteName)).toBe(before);

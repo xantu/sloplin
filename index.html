@@ -76,6 +76,13 @@
                 <option value="open">Open to-dos</option><option value="done">Completed to-dos</option>
               </select></label>
             </section>
+            <section class="sync-panel" aria-label="Synchronisation">
+              <details id="sync-details" open hidden>
+                <summary>Sync details</summary>
+                <div id="sync-report" role="status"></div>
+              </details>
+              <button id="synchronise-button" type="button">Synchronise</button>
+            </section>
           </aside>
           <aside class="notes-panel">
             <div class="notes-heading">
@@ -98,7 +105,6 @@
                 <option value="title">Title A–Z</option>
                 <option value="created">Newest created</option>
               </select>
-              <button id="refresh-button" type="button">Refresh</button>
             </div>
             <div class="note-navigation" role="group" aria-label="Note navigation">
               <button id="previous-note-button" type="button" disabled>Previous note</button>
@@ -127,7 +133,6 @@
                     <button id="markdown-mode-button" class="editor-mode-button is-active" type="button" aria-pressed="true">Markdown</button>
                     <button id="wysiwyg-mode-button" class="editor-mode-button" type="button" aria-pressed="false">WYSIWYG</button>
                   </div>
-                  <button id="save-button" class="button button-primary" type="submit">Save note</button>
                   <button id="restore-note-button" type="button" hidden>Restore</button>
                   <details id="editor-actions" class="action-menu">
                     <summary>More</summary>
@@ -288,6 +293,13 @@
                 <option value="notebook">Last notebook</option>
                 <option value="note">Last note</option>
               </select>
+            </label>
+            <label>Autosave delay (seconds; 0 turns it off)
+              <input id="autosave-delay" type="number" min="0" max="2147483" step="1" required />
+            </label>
+            <label class="checkbox-setting">
+              <input id="note-timestamp-setting" type="checkbox" />
+              Show last changed timestamp in the note list
             </label>
             <label class="checkbox-setting">
               <input id="wysiwyg-warning-setting" type="checkbox" />
